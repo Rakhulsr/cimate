@@ -1,0 +1,42 @@
+[package]
+name = "cimate"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Convert images to ASCII art, animations and wallpapers"
+
+[dependencies]
+ab_glyph = "0.2.33"
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+fastrand = "2.5.0"
+gif = "0.14.2"
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
+rayon = "1.12.0"
+terminal_size = "0.4.4"
+thiserror = "2.0.26"
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+tempfile = "3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "deny"
+unwrap_used = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+opt-level = 1
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true
