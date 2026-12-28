@@ -4,6 +4,7 @@ members = ["cargo:."]
 [dist]
 cargo-dist-version = "0.34.0"
 ci = "github"
+allow-dirty = ["ci"]
 installers = ["shell"]
 targets = ["aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
 include = ["src/ascii/OFL.txt"]
