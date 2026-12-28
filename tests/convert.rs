@@ -1,81 +1,324 @@
-use std::fs;
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 
-use assert_cmd::cargo::cargo_bin_cmd;
+use assert_cmd::{Command, cargo::cargo_bin_cmd};
 use predicates::prelude::*;
 
-const SAMPLE: &str = "tests/fixtures/sample.png";
+const STILL: &str = "tests/fixtures/sample.png";
+const ANIMATED: &str = "tests/fixtures/sample.gif";
 
-#[test]
-fn piped_output_is_plain_text_with_corrected_aspect() {
-    let assert = cargo_bin_cmd!("cimate")
-        .args(["convert", SAMPLE, "--width", "64"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains('\u{1b}').not());
-    let text = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
-    assert_eq!(text.lines().count(), 24);
-    assert!(text.lines().all(|line| line.chars().count() <= 64));
-    assert!(text.contains(|glyph: char| !glyph.is_whitespace()));
+struct Sandbox {
+    directory: tempfile::TempDir,
 }
 
-#[test]
-fn forced_color_emits_ansi() {
-    cargo_bin_cmd!("cimate")
-        .args(["convert", SAMPLE, "--width", "20", "--color", "always"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("\u{1b}[38;2;"));
-}
-
-#[test]
-fn writes_text_and_png_files() {
-    let directory = tempfile::tempdir().unwrap();
-    let text = directory.path().join("out.txt");
-    let png = directory.path().join("out.png");
-    for path in [&text, &png] {
-        cargo_bin_cmd!("cimate")
-            .args([
-                "convert",
-                SAMPLE,
-                "--width",
-                "40",
-                "--font-size",
-                "20",
-                "-o",
-            ])
-            .arg(path)
-            .assert()
-            .success();
+impl Sandbox {
+    fn new() -> Self {
+        Self {
+            directory: tempfile::tempdir().unwrap(),
+        }
     }
-    assert_eq!(fs::read_to_string(&text).unwrap().lines().count(), 15);
 
-    let image = image::open(&png).unwrap().into_rgb8();
-    assert_eq!(image.width() % 40, 0);
-    assert_eq!(image.height() % 20, 0);
-    let aspect = image.width() as f32 / image.height() as f32;
-    assert!((aspect - 64.0 / 48.0).abs() < 0.1, "{aspect}");
+    fn with_kitten(exit_code: u8) -> Self {
+        let sandbox = Self::new();
+        let kitten = sandbox.path("kitten");
+        let script =
+            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$KITTEN_LOG\"\nexit {exit_code}\n");
+        fs::write(&kitten, script).unwrap();
+        fs::set_permissions(&kitten, fs::Permissions::from_mode(0o755)).unwrap();
+        sandbox
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.path().join(name)
+    }
+
+    fn kitty(&self, name: &str) -> PathBuf {
+        self.path("config/kitty").join(name)
+    }
+
+    fn settings(&self) -> PathBuf {
+        self.path("config/cimate/config")
+    }
+
+    fn cimate(&self, arguments: &[&str]) -> Command {
+        let mut command = cargo_bin_cmd!("cimate");
+        command
+            .args(arguments)
+            .env("XDG_DATA_HOME", self.path("data"))
+            .env("XDG_CONFIG_HOME", self.path("config"))
+            .env("HOME", self.path("home"))
+            .env_remove("KITTY_CONFIG_DIRECTORY")
+            .env("PATH", self.directory.path())
+            .env("KITTEN_LOG", self.path("kitten.log"));
+        command
+    }
+
+    fn convert(&self, image: impl AsRef<Path>) -> Command {
+        let mut command = self.cimate(&["convert"]);
+        command.arg(image.as_ref());
+        command
+    }
+
+    fn wallpaper(&self) -> PathBuf {
+        self.path("data/cimate/wallpaper.png")
+    }
+
+    fn picture(&self) -> image::RgbImage {
+        image::open(self.wallpaper()).unwrap().into_rgb8()
+    }
+
+    fn kitten_arguments(&self) -> Vec<String> {
+        fs::read_to_string(self.path("kitten.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 #[test]
-fn custom_characters_are_the_only_ones_used() {
-    let assert = cargo_bin_cmd!("cimate")
-        .args(["convert", SAMPLE, "--custom-chars", "ab"])
+fn convert_takes_nothing_but_an_image_path() {
+    for extra in [
+        &["-o", "out.png"][..],
+        &["--width", "80"],
+        &["--charset", "dense"],
+        &["--invert"],
+        &["--color", "always"],
+        &["--effect", "wave"],
+        &["--preset", "4k"],
+        &["--fps", "30"],
+        &[STILL],
+    ] {
+        cargo_bin_cmd!("cimate")
+            .args(["convert", STILL])
+            .args(extra)
+            .assert()
+            .code(2)
+            .stdout(predicate::str::is_empty());
+    }
+    cargo_bin_cmd!("cimate").arg("convert").assert().code(2);
+}
+
+#[test]
+fn there_are_no_other_commands() {
+    for argument in ["animate", "wallpaper", "redraw", "help", "--version"] {
+        cargo_bin_cmd!("cimate").arg(argument).assert().code(2);
+    }
+}
+
+#[test]
+fn convert_saves_the_wallpaper_and_gives_it_to_every_kitty_window() {
+    for image in [STILL, ANIMATED] {
+        let sandbox = Sandbox::with_kitten(0);
+        sandbox
+            .convert(image)
+            .assert()
+            .success()
+            .stderr(predicate::str::is_empty());
+
+        assert_eq!(sandbox.picture().dimensions(), (1920, 1080));
+        assert_eq!(
+            sandbox.kitten_arguments(),
+            [
+                "@",
+                "set-background-image",
+                "--all",
+                "--configured",
+                "--layout",
+                "cscaled",
+                sandbox.wallpaper().to_str().unwrap(),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_refusing_kitty_keeps_the_wallpaper_and_says_what_to_do() {
+    let sandbox = Sandbox::with_kitten(1);
+    sandbox
+        .convert(STILL)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cimate init"));
+    assert!(sandbox.wallpaper().exists());
+}
+
+#[test]
+fn a_missing_kitten_keeps_the_wallpaper() {
+    let sandbox = Sandbox::new();
+    sandbox
+        .convert(STILL)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cannot run kitten"));
+    assert!(sandbox.wallpaper().exists());
+}
+
+#[test]
+fn bad_images_leave_the_wallpaper_and_settings_alone() {
+    let sandbox = Sandbox::with_kitten(0);
+    sandbox.convert(STILL).assert().success();
+    let settings = fs::read(sandbox.settings()).unwrap();
+    let wallpaper = fs::read(sandbox.wallpaper()).unwrap();
+    fs::remove_file(sandbox.path("kitten.log")).unwrap();
+    fs::write(sandbox.path("corrupt.png"), b"not an image").unwrap();
+
+    for (image, message) in [
+        ("missing.png", "cannot read missing.png"),
+        (
+            sandbox.path("corrupt.png").to_str().unwrap(),
+            "cannot decode",
+        ),
+    ] {
+        sandbox
+            .convert(image)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains(message));
+    }
+    assert_eq!(fs::read(sandbox.settings()).unwrap(), settings);
+    assert_eq!(fs::read(sandbox.wallpaper()).unwrap(), wallpaper);
+    assert!(sandbox.kitten_arguments().is_empty());
+}
+
+#[test]
+fn changing_a_setting_redraws_the_last_image() {
+    let brightest = |sandbox: &Sandbox| sandbox.picture().into_raw().into_iter().max().unwrap();
+    let sandbox = Sandbox::with_kitten(0);
+    sandbox.convert(STILL).assert().success();
+    let dim = brightest(&sandbox);
+    fs::remove_file(sandbox.path("kitten.log")).unwrap();
+
+    sandbox
+        .cimate(&["config", "brightness", "100"])
         .assert()
         .success();
-    let text = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
-    assert!(text.chars().all(|glyph| "ab\n".contains(glyph)));
+    assert!(brightest(&sandbox) > dim * 3);
+    assert!(!sandbox.kitten_arguments().is_empty());
+
+    sandbox
+        .cimate(&["config", "size", "640x360"])
+        .assert()
+        .success();
+    assert_eq!(sandbox.picture().dimensions(), (640, 360));
 }
 
 #[test]
-fn bad_input_fails_with_a_clear_message() {
-    cargo_bin_cmd!("cimate")
-        .args(["convert", "missing.png"])
+fn a_setting_is_remembered_before_any_image() {
+    let sandbox = Sandbox::new();
+    sandbox
+        .cimate(&["config", "size", "2560x1440"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("cannot read missing.png"));
-    cargo_bin_cmd!("cimate")
-        .args(["convert", SAMPLE, "-o", "out.webm"])
+        .success();
+    sandbox
+        .cimate(&["config"])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("unsupported output format"));
+        .success()
+        .stdout("brightness 15\nsize 2560x1440\n");
+    assert!(!sandbox.wallpaper().exists());
+}
+
+#[test]
+fn config_shows_the_defaults() {
+    Sandbox::new()
+        .cimate(&["config"])
+        .assert()
+        .success()
+        .stdout("brightness 15\nsize 1920x1080\n");
+}
+
+#[test]
+fn a_scale_saved_by_an_earlier_version_is_ignored() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.path("config/cimate")).unwrap();
+    fs::write(sandbox.settings(), "brightness=40\nscale=fit\n").unwrap();
+    sandbox
+        .cimate(&["config"])
+        .assert()
+        .success()
+        .stdout("brightness 40\nsize 1920x1080\n");
+}
+
+#[test]
+fn values_outside_the_documented_range_change_nothing() {
+    let sandbox = Sandbox::new();
+    for arguments in [
+        &["config", "brightness", "101"][..],
+        &["config", "brightness", "-1"],
+        &["config", "brightness", "half"],
+        &["config", "scale", "fill"],
+        &["config", "size", "639x360"],
+        &["config", "size", "640x359"],
+        &["config", "size", "7681x4320"],
+        &["config", "size", "1920"],
+    ] {
+        sandbox.cimate(arguments).assert().code(2);
+    }
+    assert!(!sandbox.settings().exists());
+}
+
+#[test]
+fn a_damaged_settings_file_is_reported() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.path("config/cimate")).unwrap();
+    fs::write(sandbox.settings(), "brightness=900\n").unwrap();
+    sandbox
+        .cimate(&["config"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("invalid setting"));
+}
+
+#[test]
+fn init_writes_its_own_kitty_file_and_includes_it_once() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.kitty("")).unwrap();
+    fs::write(sandbox.kitty("kitty.conf"), "font_size 11.5").unwrap();
+    fs::write(sandbox.kitty("cimate_watcher.py"), "").unwrap();
+
+    for _ in 0..2 {
+        sandbox.cimate(&["init"]).assert().success();
+    }
+
+    assert_eq!(
+        fs::read_to_string(sandbox.kitty("kitty.conf")).unwrap(),
+        "font_size 11.5\ninclude cimate.conf\n"
+    );
+    assert_eq!(
+        fs::read_to_string(sandbox.kitty("kitty.conf.cimate-bak")).unwrap(),
+        "font_size 11.5"
+    );
+    let own = fs::read_to_string(sandbox.kitty("cimate.conf")).unwrap();
+    let settings: Vec<&str> = own
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let picture = format!("background_image {}", sandbox.wallpaper().display());
+    assert_eq!(
+        settings,
+        [
+            "allow_remote_control password",
+            "remote_control_password \"\" set-background-image",
+            picture.as_str(),
+            "background_image_layout cscaled",
+            "background_image_linear yes",
+            "resize_debounce_time 0",
+            "background_tint 0.0",
+        ]
+    );
+    assert!(!sandbox.kitty("cimate_watcher.py").exists());
+}
+
+#[test]
+fn init_works_without_an_existing_kitty_config() {
+    let sandbox = Sandbox::new();
+    sandbox.cimate(&["init"]).assert().success();
+    assert_eq!(
+        fs::read_to_string(sandbox.kitty("kitty.conf")).unwrap(),
+        "include cimate.conf\n"
+    );
+    assert!(!sandbox.kitty("kitty.conf.cimate-bak").exists());
 }
