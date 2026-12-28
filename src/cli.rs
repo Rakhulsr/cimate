@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
+    version,
     about = "Turn an image into an ASCII art terminal background",
     disable_help_subcommand = true
 )]
