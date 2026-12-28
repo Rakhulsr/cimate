@@ -1,0 +1,11 @@
+[workspace]
+members = ["cargo:."]
+
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+installers = ["shell"]
+targets = ["aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl"]
+include = ["src/ascii/OFL.txt"]
+install-path = "~/.local/bin"
+pr-run-mode = "upload"
