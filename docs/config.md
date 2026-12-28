@@ -48,4 +48,8 @@ It works in `$KITTY_CONFIG_DIRECTORY`, or `~/.config/kitty` by default:
 
 Because the include is the last line, these values replace earlier ones. If you already allow remote control for other tools, this narrows it: add the actions they need to a `remote_control_password` line of your own after the include.
 
-To undo, remove `include cimate.conf` from `kitty.conf` and restart Kitty.
+## Uninstall
+
+1. Remove `include cimate.conf` from `kitty.conf`, delete `cimate.conf` next to it, and restart Kitty.
+2. Delete `~/.local/bin/cimate`, or run `cargo uninstall cimate` if it was built from source.
+3. Delete `~/.config/cimate` and `~/.local/share/cimate`. The installer may have added a line that loads `~/.config/cimate/env.sh` to `~/.profile`, `~/.bashrc`, `~/.bash_profile` or `~/.zshrc`, and a file `~/.config/fish/conf.d/cimate.env.fish`; remove those too.

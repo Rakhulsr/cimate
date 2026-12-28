@@ -3,7 +3,8 @@ name = "cimate"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Convert images to ASCII art, animations and wallpapers"
+description = "Turn an image into an ASCII art background for the Kitty terminal"
+repository = "https://github.com/Rakhulsr/cimate"
 
 [dependencies]
 anyhow = "1.0.105"
@@ -35,3 +36,9 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 strip = true
+
+[profile.dist]
+inherits = "release"
+codegen-units = 1
+lto = "fat"
+panic = "abort"

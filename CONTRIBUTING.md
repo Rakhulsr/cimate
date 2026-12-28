@@ -31,3 +31,20 @@ CI runs the same commands, compiles with Rust 1.88 and checks the commit subject
 - Comments state a constraint the code cannot show. They do not describe what the code does.
 - Read and understand every line you submit, whatever tool wrote it.
 - A new dependency needs a reason in the description.
+
+## Releasing
+
+For maintainers. Versions follow [Semantic Versioning](https://semver.org).
+
+1. Change `version` in `Cargo.toml`, run `cargo check` to update `Cargo.lock`, and merge both through a pull request titled `chore: release 0.2.0`.
+2. Tag the merge commit on `main` with the same version and push the tag:
+
+   ```
+   git switch main && git pull
+   git tag -a v0.2.0 -m "Release 0.2.0"
+   git push origin v0.2.0
+   ```
+
+GitHub Actions then builds the binaries and publishes the release with its installer.
+
+The release workflow is generated. Change `dist-workspace.toml` and run `dist generate` instead of editing `.github/workflows/release.yml`.
