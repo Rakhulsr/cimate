@@ -107,9 +107,18 @@ fn convert_takes_nothing_but_an_image_path() {
 
 #[test]
 fn there_are_no_other_commands() {
-    for argument in ["animate", "wallpaper", "redraw", "help", "--version"] {
+    for argument in ["animate", "wallpaper", "redraw", "help"] {
         cargo_bin_cmd!("cimate").arg(argument).assert().code(2);
     }
+}
+
+#[test]
+fn version_is_the_one_being_released() {
+    cargo_bin_cmd!("cimate")
+        .arg("--version")
+        .assert()
+        .success()
+        .stdout(concat!("cimate ", env!("CARGO_PKG_VERSION"), "\n"));
 }
 
 #[test]

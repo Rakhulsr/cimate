@@ -24,6 +24,7 @@ Either way, Kitty is needed to show the result. See also [how to uninstall](docs
 cimate init                      # once, then restart Kitty
 cimate convert <IMAGE_PATH>
 cimate config brightness 30
+cimate --version                 # include this in bug reports
 ```
 
 The image is drawn with ASCII glyphs into a PNG, one glyph and one color per cell, and Kitty stretches it over the window while keeping its proportions. It is saved to `~/.local/share/cimate/wallpaper.png` and shown in every window of the current Kitty.
