@@ -51,7 +51,7 @@ fn draw(image_path: &Path, config: &Config) -> Result<PathBuf> {
     let image = decoder::decode(image_path)?;
     let path = wallpaper::default_path()?;
     wallpaper::save(
-        &wallpaper::render(&image, config.size, config.brightness),
+        &wallpaper::render(image, config.size, config.brightness),
         &path,
     )?;
     Ok(path)

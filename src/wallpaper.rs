@@ -7,7 +7,7 @@ use std::{
     str::FromStr,
 };
 
-use image::{ImageFormat, Rgb, RgbImage, RgbaImage};
+use image::{GenericImageView, ImageFormat, Rgb, RgbImage, Rgba};
 
 use crate::{
     Error, Result,
@@ -62,8 +62,12 @@ impl FromStr for Size {
     }
 }
 
-pub fn render(image: &RgbaImage, size: Size, brightness: Brightness) -> RgbImage {
-    let grid = arrange(image, size);
+pub fn render<I>(image: I, size: Size, brightness: Brightness) -> RgbImage
+where
+    I: GenericImageView<Pixel = Rgba<u8>>,
+{
+    let grid = arrange(&image, size);
+    drop(image);
     let left = (size.width - u32::from(grid.columns()) * CELL_WIDTH) / 2;
     let top = (size.height - u32::from(grid.rows()) * CELL_HEIGHT) / 2;
 
@@ -84,7 +88,10 @@ pub fn render(image: &RgbaImage, size: Size, brightness: Brightness) -> RgbImage
     canvas
 }
 
-fn arrange(image: &RgbaImage, size: Size) -> AsciiGrid {
+fn arrange<I>(image: &I, size: Size) -> AsciiGrid
+where
+    I: GenericImageView<Pixel = Rgba<u8>>,
+{
     let cells = |pixels: u32, cell: u32| {
         u16::try_from(pixels / cell)
             .ok()
@@ -127,7 +134,7 @@ pub fn save(wallpaper: &RgbImage, path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use image::Rgba;
+    use image::RgbaImage;
 
     use super::*;
 
@@ -142,7 +149,7 @@ mod tests {
     }
 
     fn drawn(image: &RgbaImage) -> RgbImage {
-        render(image, standard(), full())
+        render(image.clone(), standard(), full())
     }
 
     fn standard() -> Size {
@@ -202,7 +209,7 @@ mod tests {
         let white = RgbaImage::from_pixel(16, 9, Rgba([255; 4]));
         let size: Size = "641x363".parse().unwrap();
         for (percent, brightest) in [("0", 0), ("40", 102), ("100", 255)] {
-            let wallpaper = render(&white, size, percent.parse().unwrap());
+            let wallpaper = render(white.clone(), size, percent.parse().unwrap());
             assert_eq!(wallpaper.dimensions(), (641, 363));
             let found = wallpaper.into_raw().into_iter().max().unwrap();
             assert!(found <= brightest && found >= brightest / 2, "{found}");

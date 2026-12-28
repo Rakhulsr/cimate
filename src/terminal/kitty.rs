@@ -8,7 +8,6 @@ use std::{
 use crate::{Error, Result, config::base_directory};
 
 const OWN_FILE: &str = "cimate.conf";
-const OBSOLETE_FILE: &str = "cimate_watcher.py";
 
 pub fn config_directory() -> Result<PathBuf> {
     match env::var_os("KITTY_CONFIG_DIRECTORY") {
@@ -22,15 +21,7 @@ pub fn init(directory: &Path, wallpaper: &Path) -> Result<()> {
 
     let own = directory.join(OWN_FILE);
     fs::write(&own, settings(wallpaper)).map_err(|source| Error::access(&own, source))?;
-    include_own_file(directory)?;
-
-    let obsolete = directory.join(OBSOLETE_FILE);
-    match fs::remove_file(&obsolete) {
-        Err(source) if source.kind() != ErrorKind::NotFound => {
-            Err(Error::access(&obsolete, source))
-        }
-        _ => Ok(()),
-    }
+    include_own_file(directory)
 }
 
 pub fn set_background(image: &Path) -> Result<()> {

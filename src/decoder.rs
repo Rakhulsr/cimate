@@ -1,10 +1,53 @@
 use std::path::Path;
 
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
+use image::{
+    DynamicImage, GenericImageView, ImageDecoder, ImageReader, Rgba, metadata::Orientation,
+};
 
 use crate::{Error, Result};
 
-pub fn decode(path: &Path) -> Result<RgbaImage> {
+// Pixels stay as decoded and are turned while reading: a converted or rotated copy would double the
+// memory a large photo takes.
+#[derive(Debug)]
+pub struct Picture {
+    pixels: DynamicImage,
+    orientation: Orientation,
+}
+
+impl GenericImageView for Picture {
+    type Pixel = Rgba<u8>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        let (width, height) = self.pixels.dimensions();
+        match self.orientation {
+            Orientation::NoTransforms
+            | Orientation::Rotate180
+            | Orientation::FlipHorizontal
+            | Orientation::FlipVertical => (width, height),
+            Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH => (height, width),
+        }
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Rgba<u8> {
+        let (width, height) = self.pixels.dimensions();
+        let (x, y) = match self.orientation {
+            Orientation::NoTransforms => (x, y),
+            Orientation::Rotate90 => (y, height - 1 - x),
+            Orientation::Rotate180 => (width - 1 - x, height - 1 - y),
+            Orientation::Rotate270 => (width - 1 - y, x),
+            Orientation::FlipHorizontal => (width - 1 - x, y),
+            Orientation::FlipVertical => (x, height - 1 - y),
+            Orientation::Rotate90FlipH => (y, x),
+            Orientation::Rotate270FlipH => (width - 1 - y, height - 1 - x),
+        };
+        self.pixels.get_pixel(x, y)
+    }
+}
+
+pub fn decode(path: &Path) -> Result<Picture> {
     let read_error = |source| Error::Read {
         path: path.to_owned(),
         source,
@@ -20,18 +63,41 @@ pub fn decode(path: &Path) -> Result<RgbaImage> {
         .into_decoder()
         .map_err(decode_error)?;
     let orientation = decoder.orientation().map_err(decode_error)?;
-    let mut image = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
-    image.apply_orientation(orientation);
-    Ok(image.into_rgba8())
+    Ok(Picture {
+        pixels: DynamicImage::from_decoder(decoder).map_err(decode_error)?,
+        orientation,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
 
-    use image::{Frame, ImageFormat, Rgba, codecs::gif::GifEncoder};
+    use image::{Frame, ImageFormat, RgbaImage, codecs::gif::GifEncoder};
 
     use super::*;
+
+    fn seen(picture: &Picture) -> RgbaImage {
+        RgbaImage::from_fn(picture.width(), picture.height(), |x, y| {
+            picture.get_pixel(x, y)
+        })
+    }
+
+    #[test]
+    fn a_turned_photo_reads_as_if_it_had_been_rotated() {
+        let pixels = DynamicImage::from(RgbaImage::from_fn(5, 3, |x, y| {
+            Rgba([x as u8, y as u8, 0, 255])
+        }));
+        for orientation in (1..=8).filter_map(Orientation::from_exif) {
+            let mut rotated = pixels.clone();
+            rotated.apply_orientation(orientation);
+            let picture = Picture {
+                pixels: pixels.clone(),
+                orientation,
+            };
+            assert_eq!(seen(&picture), rotated.into_rgba8(), "{orientation:?}");
+        }
+    }
 
     #[test]
     fn decodes_lossless_formats_by_content() {
@@ -46,7 +112,7 @@ mod tests {
             ImageFormat::Qoi,
         ] {
             original.save_with_format(&path, format).unwrap();
-            assert_eq!(decode(&path).unwrap(), original, "{format:?}");
+            assert_eq!(seen(&decode(&path).unwrap()), original, "{format:?}");
         }
     }
 
@@ -64,7 +130,7 @@ mod tests {
         let path = directory.path().join("image.png");
         let original = RgbaImage::from_pixel(2, 2, Rgba([200, 100, 50, 0]));
         original.save(&path).unwrap();
-        assert_eq!(decode(&path).unwrap(), original);
+        assert_eq!(seen(&decode(&path).unwrap()), original);
     }
 
     #[test]
@@ -76,7 +142,7 @@ mod tests {
         GifEncoder::new(File::create(&path).unwrap())
             .encode_frames([Frame::new(first.clone()), Frame::new(second)])
             .unwrap();
-        assert_eq!(decode(&path).unwrap(), first);
+        assert_eq!(seen(&decode(&path).unwrap()), first);
     }
 
     #[test]

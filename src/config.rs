@@ -71,7 +71,6 @@ impl Config {
                     config.brightness = value.parse().map_err(|_| invalid())?;
                 }
                 ("size", value) => config.size = value.parse().map_err(|_| invalid())?,
-                ("scale", _) => {}
                 ("image", value) => config.image = Some(value.into()),
                 _ => return Err(invalid()),
             }

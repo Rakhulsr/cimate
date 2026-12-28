@@ -34,8 +34,7 @@ Glyph size and font, the background color and the position of the image.
 It works in `$KITTY_CONFIG_DIRECTORY`, or `~/.config/kitty` by default:
 
 - writes `cimate.conf`, replacing an earlier one;
-- adds `include cimate.conf` to `kitty.conf` if it is not there, after copying the original to `kitty.conf.cimate-bak`;
-- removes `cimate_watcher.py`, which earlier versions installed.
+- adds `include cimate.conf` to `kitty.conf` if it is not there, after copying the original to `kitty.conf.cimate-bak`.
 
 | Line in `cimate.conf` | Why |
 |:--|:--|

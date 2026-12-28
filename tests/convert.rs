@@ -45,15 +45,18 @@ impl Sandbox {
 
     fn cimate(&self, arguments: &[&str]) -> Command {
         let mut command = cargo_bin_cmd!("cimate");
+        self.isolate(command.args(arguments));
         command
-            .args(arguments)
+    }
+
+    fn isolate<'a>(&self, command: &'a mut Command) -> &'a mut Command {
+        command
             .env("XDG_DATA_HOME", self.path("data"))
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("HOME", self.path("home"))
             .env_remove("KITTY_CONFIG_DIRECTORY")
             .env("PATH", self.directory.path())
-            .env("KITTEN_LOG", self.path("kitten.log"));
-        command
+            .env("KITTEN_LOG", self.path("kitten.log"))
     }
 
     fn convert(&self, image: impl AsRef<Path>) -> Command {
@@ -184,6 +187,25 @@ fn bad_images_leave_the_wallpaper_and_settings_alone() {
     assert!(sandbox.kitten_arguments().is_empty());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_large_photo_is_never_held_in_memory_twice() {
+    let sandbox = Sandbox::with_kitten(0);
+    let photo = sandbox.path("photo.png");
+    image::RgbImage::from_pixel(6000, 4000, image::Rgb([200, 90, 40]))
+        .save(&photo)
+        .unwrap();
+    let photo_kilobytes = 6000 * 4000 * 3 / 1024;
+
+    let mut limited = Command::new("/bin/sh");
+    limited
+        .args(["-c", "ulimit -v \"$1\" && exec \"$2\" convert \"$3\"", "sh"])
+        .arg((photo_kilobytes * 2).to_string())
+        .arg(assert_cmd::cargo::cargo_bin!("cimate"))
+        .arg(&photo);
+    sandbox.isolate(&mut limited).assert().success();
+}
+
 #[test]
 fn changing_a_setting_redraws_the_last_image() {
     let brightest = |sandbox: &Sandbox| sandbox.picture().into_raw().into_iter().max().unwrap();
@@ -231,18 +253,6 @@ fn config_shows_the_defaults() {
 }
 
 #[test]
-fn a_scale_saved_by_an_earlier_version_is_ignored() {
-    let sandbox = Sandbox::new();
-    fs::create_dir_all(sandbox.path("config/cimate")).unwrap();
-    fs::write(sandbox.settings(), "brightness=40\nscale=fit\n").unwrap();
-    sandbox
-        .cimate(&["config"])
-        .assert()
-        .success()
-        .stdout("brightness 40\nsize 1920x1080\n");
-}
-
-#[test]
 fn values_outside_the_documented_range_change_nothing() {
     let sandbox = Sandbox::new();
     for arguments in [
@@ -277,7 +287,6 @@ fn init_writes_its_own_kitty_file_and_includes_it_once() {
     let sandbox = Sandbox::new();
     fs::create_dir_all(sandbox.kitty("")).unwrap();
     fs::write(sandbox.kitty("kitty.conf"), "font_size 11.5").unwrap();
-    fs::write(sandbox.kitty("cimate_watcher.py"), "").unwrap();
 
     for _ in 0..2 {
         sandbox.cimate(&["init"]).assert().success();
@@ -309,7 +318,6 @@ fn init_writes_its_own_kitty_file_and_includes_it_once() {
             "background_tint 0.0",
         ]
     );
-    assert!(!sandbox.kitty("cimate_watcher.py").exists());
 }
 
 #[test]

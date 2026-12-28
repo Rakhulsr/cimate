@@ -1,11 +1,9 @@
 pub mod font;
+mod sampler;
 
 use std::num::NonZeroU16;
 
-use image::{
-    RgbImage, RgbaImage,
-    imageops::{self, FilterType},
-};
+use image::{GenericImageView, Rgba};
 
 pub type Rgb = [u8; 3];
 
@@ -43,27 +41,19 @@ pub struct AsciiGrid {
 }
 
 impl AsciiGrid {
-    pub fn fill(image: &RgbaImage, columns: NonZeroU16, rows: NonZeroU16) -> Self {
-        let flat = flatten(image);
-        let grid_aspect = f64::from(columns.get()) / f64::from(rows.get()) * CELL_ASPECT;
-        let (width, height) = crop_size(flat.dimensions(), grid_aspect);
-        let cropped = imageops::crop_imm(
-            &flat,
-            (flat.width() - width) / 2,
-            (flat.height() - height) / 2,
-            width,
-            height,
-        )
-        .to_image();
-        Self::sample(&cropped, columns.get(), rows.get())
-    }
-
-    fn sample(flat: &RgbImage, columns: u16, rows: u16) -> Self {
-        let samples = imageops::resize(
-            flat,
+    pub fn fill<I>(image: &I, columns: NonZeroU16, rows: NonZeroU16) -> Self
+    where
+        I: GenericImageView<Pixel = Rgba<u8>>,
+    {
+        let (columns, rows) = (columns.get(), rows.get());
+        let grid_aspect = f64::from(columns) / f64::from(rows) * CELL_ASPECT;
+        let (width, height) = crop_size(image.dimensions(), grid_aspect);
+        let left = (image.width() - width) / 2;
+        let top = (image.height() - height) / 2;
+        let samples = sampler::resize(
+            &*image.view(left, top, width, height),
             u32::from(columns) * SAMPLE_COLUMNS,
             u32::from(rows) * SAMPLE_ROWS,
-            FilterType::Triangle,
         );
         let glyphs = Glyphs::new();
         let cells = (0..u32::from(rows))
@@ -209,15 +199,6 @@ fn crop_size((width, height): (u32, u32), aspect: f64) -> (u32, u32) {
     }
 }
 
-// Resampling before flattening would bleed the hidden color of transparent pixels into neighbors.
-fn flatten(image: &RgbaImage) -> RgbImage {
-    RgbImage::from_fn(image.width(), image.height(), |x, y| {
-        let [red, green, blue, alpha] = image.get_pixel(x, y).0;
-        let over_black = |channel: u8| (u16::from(channel) * u16::from(alpha) / 255) as u8;
-        image::Rgb([red, green, blue].map(over_black))
-    })
-}
-
 fn mean(values: [f32; SAMPLES]) -> f32 {
     values.iter().sum::<f32>() / SAMPLES as f32
 }
@@ -235,7 +216,7 @@ fn peak(color: Rgb) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use image::Rgba;
+    use image::RgbaImage;
 
     use super::*;
 
