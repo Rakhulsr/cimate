@@ -47,4 +47,4 @@ For maintainers. Versions follow [Semantic Versioning](https://semver.org).
 
 GitHub Actions then builds the binaries and publishes the release with its installer.
 
-The release workflow is generated. Change `dist-workspace.toml` and run `dist generate` instead of editing `.github/workflows/release.yml`.
+`.github/workflows/release.yml` is edited by hand; `dist generate` leaves it alone. When `cargo-dist-version` changes, update the version in the workflow too.
