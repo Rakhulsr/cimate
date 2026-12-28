@@ -25,3 +25,5 @@ All settings, their allowed values and what `init` changes are described in [doc
 Supported formats: PNG, JPEG, WebP, BMP, TIFF, GIF (first frame), ICO, TGA, PNM, QOI.
 
 The glyph shapes come from JetBrains Mono, licensed under the [SIL Open Font License](src/ascii/OFL.txt).
+
+Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
