@@ -36,9 +36,15 @@ impl Directories {
         self.user.join(CONFIG_FILE)
     }
 
+    pub fn config_paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.portable
+            .iter()
+            .chain([&self.user])
+            .map(|directory| directory.join(CONFIG_FILE))
+    }
+
     pub fn config(&self) -> Result<Option<(PathBuf, String)>> {
-        for directory in self.portable.iter().chain([&self.user]) {
-            let path = directory.join(CONFIG_FILE);
+        for path in self.config_paths() {
             if let Some(text) = read(&path)? {
                 return Ok(Some((path, text)));
             }

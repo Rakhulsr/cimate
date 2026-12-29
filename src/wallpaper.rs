@@ -21,6 +21,7 @@ use crate::{
         font::{self, CELL_WIDTH},
     },
     config::{Brightness, Config, base_directory},
+    decoder::Source,
     file,
     theme::{Background, Fit, Theme},
 };
@@ -159,6 +160,18 @@ where
     draw(&grid, config)
 }
 
+pub fn compose(source: Source, path: &Path, config: &Config) -> Result<(DynamicImage, bool)> {
+    Ok(match source {
+        Source::Still(picture) => (render(picture, config), false),
+        Source::Moving(mut frames) => {
+            let first = frames.next()?.ok_or_else(|| Error::NoFrames {
+                path: path.to_owned(),
+            })?;
+            (render(first.image, &config.while_moving()), true)
+        }
+    })
+}
+
 pub fn draw(grid: &AsciiGrid, config: &Config) -> DynamicImage {
     let Size { width, height } = config.size;
     match config.theme.color.background {
@@ -270,7 +283,6 @@ pub fn encode(wallpaper: &DynamicImage, encoding: Encoding) -> Result<Vec<u8>> {
     Ok(png)
 }
 
-// The terminal may read the file at any moment, so it is replaced in one step.
 pub fn save(wallpaper: &DynamicImage, path: &Path) -> Result<()> {
     let write_error = |source| Error::Write {
         path: path.to_owned(),

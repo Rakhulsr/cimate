@@ -24,7 +24,7 @@ fn run(command: Command) -> anyhow::Result<()> {
             let installed = commands::init(answers)?;
             writeln!(
                 io::stdout(),
-                "Settings are in {}\nKitty is set up in {}\nClose every Kitty window, open it again, then run `cimate convert <IMAGE_PATH>`.\nAfter changing settings, `cimate convert` redraws the wallpaper.",
+                "Settings are in {}\nKitty is set up in {}\nThe first time, close every Kitty window, open it again, then run `cimate convert <IMAGE_PATH>`.\nAfter that, saving config.toml changes the wallpaper.",
                 installed.settings.display(),
                 installed.kitty.display()
             )?;

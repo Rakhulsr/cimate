@@ -34,11 +34,13 @@ The image is drawn with ASCII glyphs into a PNG, one glyph and one color per cel
 
 ### Themes
 
-Set `theme` in `~/.config/cimate/config.toml` to `default`, `airy` (room between the characters), `chunky` (large characters) or `mono` (one color), then run `cimate convert` again. Every part of a look can be changed in the same file. `cimate init` writes it with a comment for every value.
+Set `theme` in `~/.config/cimate/config.toml` to `default`, `airy` (room between the characters), `chunky` (large characters) or `mono` (one color). Every part of a look can be changed in the same file. `cimate init` writes it with a comment for every value.
+
+After one `cimate convert`, saving `config.toml` in any editor changes the wallpaper on screen.
 
 All settings, their allowed values and what `init` changes are described in [docs/config.md](docs/config.md).
 
-For a still image `cimate` draws the wallpaper and exits, so nothing keeps running. Time and memory use are in [docs/benchmark.md](docs/benchmark.md).
+In Kitty a small background process stays behind, for still images too. It sleeps until `config.toml` is saved. After restarting the computer it is gone until the next `cimate convert`, or `cimate config` with a value. If a save does not apply, the reason is in `~/.local/share/cimate/player.log`. Time and memory use are in [docs/benchmark.md](docs/benchmark.md).
 
 Supported image formats: PNG, JPEG, WebP, BMP, TIFF, GIF, ICO, TGA, PNM, QOI.
 

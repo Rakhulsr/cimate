@@ -1,5 +1,6 @@
 pub mod setup;
 pub mod source;
+pub mod watch;
 
 use std::{
     env,
