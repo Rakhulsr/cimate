@@ -8,8 +8,8 @@ use image::{GenericImageView, Rgba};
 pub type Rgb = [u8; 3];
 
 const RAMP: [char; 10] = [' ', '.', '-', ':', '+', '=', '*', '#', '%', '@'];
-const SAMPLE_COLUMNS: u32 = 2;
-const SAMPLE_ROWS: u32 = 4;
+pub const SAMPLE_COLUMNS: u32 = 2;
+pub const SAMPLE_ROWS: u32 = 4;
 const SAMPLES: usize = (SAMPLE_COLUMNS * SAMPLE_ROWS) as usize;
 const FLAT_SPREAD: f32 = 0.12;
 const DISPLAY_GAMMA: f32 = 2.2;

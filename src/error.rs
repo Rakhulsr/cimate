@@ -12,6 +12,30 @@ pub enum Error {
         path: PathBuf,
         source: image::ImageError,
     },
+    #[error("{} has no frames", .path.display())]
+    NoFrames { path: PathBuf },
+    #[error("cannot draw {}, a size of {width}x{height} is not supported", .path.display())]
+    InvalidDimensions {
+        path: PathBuf,
+        width: u32,
+        height: u32,
+    },
+    #[error("cannot run ffmpeg, install it to use a video")]
+    Ffmpeg(#[source] io::Error),
+    #[error("cannot play {}: {reason}", .path.display())]
+    Video { path: PathBuf, reason: String },
+    #[error("cannot reach Kitty; run `cimate init`, close every Kitty window and open it again")]
+    NoKittySocket,
+    #[error("lost the connection to Kitty")]
+    Kitty(#[source] io::Error),
+    #[error("Kitty did not accept a frame: {reply}")]
+    FrameRefused { reply: String },
+    #[error("cannot start the background player")]
+    Launch(#[source] io::Error),
+    #[error("the wallpaper does not move: {reason}")]
+    Player { reason: String },
+    #[error("cannot encode a frame")]
+    Encode(#[source] image::ImageError),
     #[error("set HOME to an absolute path")]
     NoHomeDirectory,
     #[error("cannot access {}", .path.display())]

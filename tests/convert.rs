@@ -2,6 +2,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 use assert_cmd::{Command, cargo::cargo_bin_cmd};
@@ -53,8 +54,10 @@ impl Sandbox {
         command
             .env("XDG_DATA_HOME", self.path("data"))
             .env("XDG_CONFIG_HOME", self.path("config"))
+            .env("XDG_CACHE_HOME", self.path("cache"))
             .env("HOME", self.path("home"))
             .env_remove("KITTY_CONFIG_DIRECTORY")
+            .env_remove("KITTY_LISTEN_ON")
             .env("PATH", self.directory.path())
             .env("KITTEN_LOG", self.path("kitten.log"))
     }
@@ -123,10 +126,16 @@ fn version_is_the_one_being_released() {
 
 #[test]
 fn convert_saves_the_wallpaper_and_gives_it_to_every_kitty_window() {
-    for image in [STILL, ANIMATED] {
+    for name in ["still.png", "still.gif", "still.webp"] {
         let sandbox = Sandbox::with_kitten(0);
+        let still = sandbox.path(name);
+        image::open(STILL)
+            .unwrap()
+            .into_rgba8()
+            .save(&still)
+            .unwrap();
         sandbox
-            .convert(image)
+            .convert(&still)
             .assert()
             .success()
             .stderr(predicate::str::is_empty());
@@ -145,6 +154,50 @@ fn convert_saves_the_wallpaper_and_gives_it_to_every_kitty_window() {
             ]
         );
     }
+}
+
+#[test]
+fn a_moving_wallpaper_without_a_way_to_reach_kitty_changes_nothing() {
+    let sandbox = Sandbox::with_kitten(0);
+    sandbox
+        .convert(ANIMATED)
+        .assert()
+        .code(1)
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains("cimate init"));
+    assert!(!sandbox.wallpaper().exists());
+    assert!(!sandbox.settings().exists());
+    assert!(sandbox.kitten_arguments().is_empty());
+}
+
+#[test]
+fn a_video_without_ffmpeg_changes_nothing() {
+    let sandbox = Sandbox::with_kitten(0);
+    let video = sandbox.path("video.mp4");
+    fs::write(&video, b"\0\0\0 ftypisom").unwrap();
+    sandbox
+        .convert(&video)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("cannot run ffmpeg"));
+    assert!(!sandbox.wallpaper().exists());
+    assert!(!sandbox.settings().exists());
+}
+
+#[test]
+fn a_closed_output_is_an_error_and_not_a_panic() {
+    let sandbox = Sandbox::new();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("cimate"))
+        .arg("config")
+        .env("XDG_CONFIG_HOME", sandbox.path("config"))
+        .stdout(writer)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
 }
 
 #[test]
@@ -248,7 +301,7 @@ fn a_setting_is_remembered_before_any_image() {
         .cimate(&["config"])
         .assert()
         .success()
-        .stdout("brightness 15\nsize 2560x1440\n");
+        .stdout("brightness 15\nsize 2560x1440\nfps 10\n");
     assert!(!sandbox.wallpaper().exists());
 }
 
@@ -258,7 +311,7 @@ fn config_shows_the_defaults() {
         .cimate(&["config"])
         .assert()
         .success()
-        .stdout("brightness 15\nsize 1920x1080\n");
+        .stdout("brightness 15\nsize 1920x1080\nfps 10\n");
 }
 
 #[test]
@@ -273,6 +326,9 @@ fn values_outside_the_documented_range_change_nothing() {
         &["config", "size", "640x359"],
         &["config", "size", "7681x4320"],
         &["config", "size", "1920"],
+        &["config", "fps", "0"],
+        &["config", "fps", "31"],
+        &["config", "fps", "fast"],
     ] {
         sandbox.cimate(arguments).assert().code(2);
     }
@@ -320,6 +376,7 @@ fn init_writes_its_own_kitty_file_and_includes_it_once() {
         [
             "allow_remote_control password",
             "remote_control_password \"\" set-background-image",
+            "listen_on unix:cimate",
             picture.as_str(),
             "background_image_layout cscaled",
             "background_image_linear yes",
@@ -327,6 +384,38 @@ fn init_writes_its_own_kitty_file_and_includes_it_once() {
             "background_tint 0.0",
         ]
     );
+}
+
+#[test]
+fn repeating_init_writes_nothing_so_kitty_keeps_its_zoom() {
+    let sandbox = Sandbox::new();
+    sandbox.cimate(&["init"]).assert().success();
+    let files = ["cimate.conf", "kitty.conf"].map(|name| sandbox.kitty(name));
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for file in &files {
+        fs::File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
+
+    sandbox.cimate(&["init"]).assert().success();
+    for file in &files {
+        let modified = fs::metadata(file).unwrap().modified().unwrap();
+        assert_eq!(modified, long_ago, "{}", file.display());
+    }
+}
+
+#[test]
+fn init_replaces_an_outdated_file_of_its_own() {
+    let sandbox = Sandbox::new();
+    sandbox.cimate(&["init"]).assert().success();
+    let current = fs::read(sandbox.kitty("cimate.conf")).unwrap();
+    fs::write(sandbox.kitty("cimate.conf"), "background_tint 0.9\n").unwrap();
+    sandbox.cimate(&["init"]).assert().success();
+    assert_eq!(fs::read(sandbox.kitty("cimate.conf")).unwrap(), current);
 }
 
 #[test]

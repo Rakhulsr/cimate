@@ -7,12 +7,15 @@ use std::{
     str::FromStr,
 };
 
-use image::{GenericImageView, ImageFormat, Rgb, RgbImage, Rgba};
+use image::{
+    ExtendedColorType, GenericImageView, ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba,
+    codecs::png::{CompressionType, FilterType, PngEncoder},
+};
 
 use crate::{
     Error, Result,
     ascii::{
-        AsciiGrid,
+        AsciiGrid, SAMPLE_COLUMNS, SAMPLE_ROWS,
         font::{self, CELL_HEIGHT, CELL_WIDTH},
     },
     config::{Brightness, base_directory},
@@ -20,11 +23,48 @@ use crate::{
 
 const SMALLEST: (u32, u32) = (640, 360);
 const LARGEST: (u32, u32) = (7680, 4320);
+const LARGEST_MOVING: (u32, u32) = (1280, 720);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct Size {
     width: u32,
     height: u32,
+}
+
+impl Size {
+    pub fn while_moving(self) -> Self {
+        let (width, height) = (u64::from(self.width), u64::from(self.height));
+        let (most_wide, most_tall) = (u64::from(LARGEST_MOVING.0), u64::from(LARGEST_MOVING.1));
+        let (over, under) = [(1, 1), (most_wide, width), (most_tall, height)]
+            .into_iter()
+            .min_by(|a, b| (a.0 * b.1).cmp(&(b.0 * a.1)))
+            .unwrap_or((1, 1));
+        Self {
+            width: (width * over / under) as u32,
+            height: (height * over / under) as u32,
+        }
+    }
+
+    pub fn visible_detail(self) -> (u32, u32) {
+        let (columns, rows) = self.cells();
+        (
+            u32::from(columns.get()) * SAMPLE_COLUMNS,
+            u32::from(rows.get()) * SAMPLE_ROWS,
+        )
+    }
+
+    fn cells(self) -> (NonZeroU16, NonZeroU16) {
+        let cells = |pixels: u32, cell: u32| {
+            u16::try_from(pixels / cell)
+                .ok()
+                .and_then(NonZeroU16::new)
+                .unwrap_or(NonZeroU16::MIN)
+        };
+        (
+            cells(self.width, CELL_WIDTH),
+            cells(self.height, CELL_HEIGHT),
+        )
+    }
 }
 
 impl Default for Size {
@@ -68,6 +108,10 @@ where
 {
     let grid = arrange(&image, size);
     drop(image);
+    draw(&grid, size, brightness)
+}
+
+pub fn draw(grid: &AsciiGrid, size: Size, brightness: Brightness) -> RgbImage {
     let left = (size.width - u32::from(grid.columns()) * CELL_WIDTH) / 2;
     let top = (size.height - u32::from(grid.rows()) * CELL_HEIGHT) / 2;
 
@@ -88,29 +132,47 @@ where
     canvas
 }
 
-fn arrange<I>(image: &I, size: Size) -> AsciiGrid
+pub fn arrange<I>(image: &I, size: Size) -> AsciiGrid
 where
     I: GenericImageView<Pixel = Rgba<u8>>,
 {
-    let cells = |pixels: u32, cell: u32| {
-        u16::try_from(pixels / cell)
-            .ok()
-            .and_then(NonZeroU16::new)
-            .unwrap_or(NonZeroU16::MIN)
-    };
-    AsciiGrid::fill(
-        image,
-        cells(size.width, CELL_WIDTH),
-        cells(size.height, CELL_HEIGHT),
-    )
+    let (columns, rows) = size.cells();
+    AsciiGrid::fill(image, columns, rows)
 }
 
 fn dim(color: [u8; 3], brightness: Brightness) -> [u8; 3] {
     color.map(|channel| (u16::from(channel) * u16::from(brightness.percent()) / 100) as u8)
 }
 
+pub fn data_directory() -> Result<PathBuf> {
+    Ok(base_directory("XDG_DATA_HOME", ".local/share")?.join("cimate"))
+}
+
 pub fn default_path() -> Result<PathBuf> {
-    Ok(base_directory("XDG_DATA_HOME", ".local/share")?.join("cimate/wallpaper.png"))
+    Ok(data_directory()?.join("wallpaper.png"))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Encoding {
+    Quick,
+    Small,
+}
+
+pub fn encode(wallpaper: &RgbImage, encoding: Encoding) -> Result<Vec<u8>> {
+    let (compression, filter) = match encoding {
+        Encoding::Quick => (CompressionType::Fast, FilterType::Adaptive),
+        Encoding::Small => (CompressionType::Level(6), FilterType::NoFilter),
+    };
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, compression, filter)
+        .write_image(
+            wallpaper,
+            wallpaper.width(),
+            wallpaper.height(),
+            ExtendedColorType::Rgb8,
+        )
+        .map_err(Error::Encode)?;
+    Ok(png)
 }
 
 // The terminal may read the file at any moment, so it is replaced in one step.
@@ -202,6 +264,67 @@ mod tests {
         for text in ["639x360", "640x4321", "x", "640", "640x360x1"] {
             assert!(text.parse::<Size>().is_err(), "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_moving_wallpaper_is_limited_in_size_and_keeps_its_shape() {
+        for (still, moving) in [
+            ("640x360", "640x360"),
+            ("1280x720", "1280x720"),
+            ("1920x1080", "1280x720"),
+            ("2560x1600", "1152x720"),
+            ("3440x1440", "1280x535"),
+            ("640x4320", "106x720"),
+            ("7680x360", "1280x60"),
+        ] {
+            let size: Size = still.parse().unwrap();
+            assert_eq!(size.while_moving().to_string(), moving, "{still}");
+        }
+    }
+
+    #[test]
+    fn a_picture_with_only_the_visible_detail_is_not_cropped() {
+        for size in ["1280x720", "1280x535", "106x720"] {
+            let (width, height) = size.split_once('x').unwrap();
+            let size = Size {
+                width: width.parse().unwrap(),
+                height: height.parse().unwrap(),
+            };
+            let (width, height) = size.visible_detail();
+            let image = RgbaImage::from_fn(width, height, |x, y| {
+                let edge = x < 2 || y < 4 || x >= width - 2 || y >= height - 4;
+                if edge {
+                    Rgba([255; 4])
+                } else {
+                    Rgba([0, 0, 0, 255])
+                }
+            });
+            let grid = arrange(&image, size);
+            let lines: Vec<_> = grid.lines().collect();
+            let last = lines.len() - 1;
+            for line in [lines[0], lines[last]] {
+                assert!(line.iter().all(|cell| cell.color() == [255; 3]));
+            }
+            for line in &lines[1..last] {
+                assert!(
+                    line[1..line.len() - 1]
+                        .iter()
+                        .all(|cell| cell.color() == [0; 3])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_encoded_frame_is_the_same_picture() {
+        let wallpaper = drawn(&gradient(8, 8));
+        let sizes = [Encoding::Quick, Encoding::Small].map(|encoding| {
+            let png = encode(&wallpaper, encoding).unwrap();
+            let decoded = image::load_from_memory(&png).unwrap();
+            assert_eq!(decoded.into_rgb8(), wallpaper);
+            png.len()
+        });
+        assert!(sizes[1] < sizes[0], "{sizes:?}");
     }
 
     #[test]

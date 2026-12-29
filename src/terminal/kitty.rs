@@ -1,3 +1,6 @@
+pub mod kitties;
+mod socket;
+
 use std::{
     env, fs,
     io::ErrorKind,
@@ -20,7 +23,10 @@ pub fn init(directory: &Path, wallpaper: &Path) -> Result<()> {
     fs::create_dir_all(directory).map_err(|source| Error::access(directory, source))?;
 
     let own = directory.join(OWN_FILE);
-    fs::write(&own, settings(wallpaper)).map_err(|source| Error::access(&own, source))?;
+    let settings = settings(wallpaper);
+    if fs::read(&own).ok().as_deref() != Some(settings.as_bytes()) {
+        fs::write(&own, settings).map_err(|source| Error::access(&own, source))?;
+    }
     include_own_file(directory)
 }
 
@@ -80,6 +86,9 @@ fn settings(wallpaper: &Path) -> String {
          # Programs inside Kitty may change the background image, and nothing else.\n\
          allow_remote_control password\n\
          remote_control_password \"\" set-background-image\n\
+         \n\
+         # A moving wallpaper reaches Kitty here, with the same permission.\n\
+         listen_on unix:cimate\n\
          \n\
          # Every new window shows the wallpaper.\n\
          background_image {}\n\

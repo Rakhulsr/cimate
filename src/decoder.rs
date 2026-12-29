@@ -1,10 +1,61 @@
-use std::path::Path;
+mod animation;
+mod video;
+
+use std::{path::Path, time::Duration};
 
 use image::{
-    DynamicImage, GenericImageView, ImageDecoder, ImageReader, Rgba, metadata::Orientation,
+    DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader, Rgba, RgbaImage,
+    metadata::Orientation,
 };
 
-use crate::{Error, Result};
+use crate::{Error, Result, config::FrameRate};
+use animation::Animation;
+use video::{Opened, Video};
+
+pub struct Frame {
+    pub image: RgbaImage,
+    pub delay: Duration,
+}
+
+pub trait Round {
+    fn next(&mut self) -> Result<Option<Frame>>;
+    fn restart(&mut self) -> Result<()>;
+}
+
+pub type Moving = Box<dyn Round>;
+
+pub enum Source {
+    Still(Picture),
+    Moving(Moving),
+}
+
+pub fn open(path: &Path, video_size: (u32, u32), video_rate: FrameRate) -> Result<Source> {
+    let format = ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(|source| Error::Read {
+            path: path.to_owned(),
+            source,
+        })?
+        .format();
+    let animation = match format {
+        Some(ImageFormat::Gif) => Animation::open(path, animation::Format::Gif)?,
+        Some(ImageFormat::WebP) => Animation::open(path, animation::Format::WebP)?,
+        Some(_) => None,
+        None => {
+            return Ok(match Video::open(path, video_size, video_rate)? {
+                Opened::Still(image) => Source::Still(Picture {
+                    pixels: image.into(),
+                    orientation: Orientation::NoTransforms,
+                }),
+                Opened::Moving(video) => Source::Moving(Box::new(video)),
+            });
+        }
+    };
+    match animation {
+        Some(animation) => Ok(Source::Moving(Box::new(animation))),
+        None => decode(path).map(Source::Still),
+    }
+}
 
 // Pixels stay as decoded and are turned while reading: a converted or rotated copy would double the
 // memory a large photo takes.
@@ -62,6 +113,14 @@ pub fn decode(path: &Path) -> Result<Picture> {
         .map_err(read_error)?
         .into_decoder()
         .map_err(decode_error)?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 {
+        return Err(Error::InvalidDimensions {
+            path: path.to_owned(),
+            width,
+            height,
+        });
+    }
     let orientation = decoder.orientation().map_err(decode_error)?;
     Ok(Picture {
         pixels: DynamicImage::from_decoder(decoder).map_err(decode_error)?,
@@ -73,7 +132,7 @@ pub fn decode(path: &Path) -> Result<Picture> {
 mod tests {
     use std::fs::{self, File};
 
-    use image::{Frame, ImageFormat, RgbaImage, codecs::gif::GifEncoder};
+    use image::codecs::gif::GifEncoder;
 
     use super::*;
 
@@ -140,7 +199,7 @@ mod tests {
         let first = RgbaImage::from_pixel(4, 3, Rgba([255, 0, 0, 255]));
         let second = RgbaImage::from_pixel(4, 3, Rgba([0, 0, 255, 255]));
         GifEncoder::new(File::create(&path).unwrap())
-            .encode_frames([Frame::new(first.clone()), Frame::new(second)])
+            .encode_frames([first.clone(), second].map(image::Frame::new))
             .unwrap();
         assert_eq!(seen(&decode(&path).unwrap()), first);
     }
@@ -148,8 +207,47 @@ mod tests {
     #[test]
     fn missing_file_is_a_read_error() {
         let directory = tempfile::tempdir().unwrap();
-        let result = decode(&directory.path().join("missing.png"));
-        assert!(matches!(result, Err(Error::Read { .. })));
+        let path = directory.path().join("missing.png");
+        assert!(matches!(decode(&path), Err(Error::Read { .. })));
+        assert!(matches!(
+            open(&path, (640, 360), FrameRate::default()),
+            Err(Error::Read { .. })
+        ));
+    }
+
+    #[test]
+    fn an_image_without_pixels_is_rejected() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("image.gif");
+        fs::write(&path, animation::tests::tiny_frames_gif((0, 0), &[10])).unwrap();
+        for result in [
+            decode(&path).map(Source::Still),
+            open(&path, (640, 360), FrameRate::default()),
+        ] {
+            assert!(matches!(
+                result,
+                Err(Error::InvalidDimensions {
+                    width: 0,
+                    height: 0,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn a_file_with_one_picture_is_a_still() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("image.bin");
+        let original = RgbaImage::from_pixel(6, 4, Rgba([200, 30, 10, 255]));
+        for format in [ImageFormat::Png, ImageFormat::WebP, ImageFormat::Gif] {
+            original.save_with_format(&path, format).unwrap();
+            let Source::Still(picture) = open(&path, (640, 360), FrameRate::default()).unwrap()
+            else {
+                panic!("{format:?} was taken for an animation");
+            };
+            assert_eq!(seen(&picture), original, "{format:?}");
+        }
     }
 
     #[test]

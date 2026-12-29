@@ -5,11 +5,12 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     str::FromStr,
+    time::Duration,
 };
 
 use crate::{Error, Result, wallpaper::Size};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct Brightness(u8);
 
 impl Brightness {
@@ -42,10 +43,44 @@ impl Display for Brightness {
     }
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct FrameRate(u32);
+
+impl FrameRate {
+    pub fn interval(self) -> Duration {
+        Duration::from_secs(1) / self.0
+    }
+}
+
+impl Default for FrameRate {
+    fn default() -> Self {
+        Self(10)
+    }
+}
+
+impl FromStr for FrameRate {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse()
+            .ok()
+            .filter(|rate| (1..=30).contains(rate))
+            .map(Self)
+            .ok_or("fps is a whole number from 1 to 30")
+    }
+}
+
+impl Display for FrameRate {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Config {
     pub brightness: Brightness,
     pub size: Size,
+    pub frame_rate: FrameRate,
     pub image: Option<PathBuf>,
 }
 
@@ -71,6 +106,7 @@ impl Config {
                     config.brightness = value.parse().map_err(|_| invalid())?;
                 }
                 ("size", value) => config.size = value.parse().map_err(|_| invalid())?,
+                ("fps", value) => config.frame_rate = value.parse().map_err(|_| invalid())?,
                 ("image", value) => config.image = Some(value.into()),
                 _ => return Err(invalid()),
             }
@@ -79,7 +115,10 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        let mut text = format!("brightness={}\nsize={}\n", self.brightness, self.size);
+        let mut text = format!(
+            "brightness={}\nsize={}\nfps={}\n",
+            self.brightness, self.size, self.frame_rate
+        );
         let image = self.image.as_deref().and_then(Path::to_str);
         if let Some(image) = image.filter(|image| !image.contains(['\n', '\r'])) {
             text.push_str(&format!("image={image}\n"));
@@ -114,6 +153,12 @@ mod tests {
         for text in ["101", "-1", "", "1.5"] {
             assert!(text.parse::<Brightness>().is_err(), "{text:?}");
         }
+        for text in ["1", "10", "30"] {
+            assert_eq!(text.parse::<FrameRate>().unwrap().to_string(), text);
+        }
+        for text in ["0", "31", "-1", "", "7.5"] {
+            assert!(text.parse::<FrameRate>().is_err(), "{text:?}");
+        }
     }
 
     #[test]
@@ -124,9 +169,19 @@ mod tests {
         let config = Config {
             brightness: "40".parse().unwrap(),
             size: "800x600".parse().unwrap(),
+            frame_rate: "24".parse().unwrap(),
             image: Some("/photos/a = b.jpg".into()),
         };
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
+    }
+    #[test]
+    fn settings_from_before_a_setting_existed_still_load() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config");
+        fs::write(&path, "brightness=40\nsize=800x600\n").unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.brightness.percent(), 40);
+        assert_eq!(config.frame_rate, FrameRate::default());
     }
 }
