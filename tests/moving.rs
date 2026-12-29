@@ -28,6 +28,7 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const FFMPEG: &str = r#"#!/bin/sh
 frames=$(/usr/bin/cat "$0.frames")
 case "$*" in
+*"-c:v ppm"*) printf 'P6\n400 100\n255\n'; exit ;;
 *"-frames:v 2"*) if [ "$frames" -gt 2 ]; then frames=2; fi ;;
 *) echo $$ >>"$0.log"; echo "$*" >>"$0.arguments" ;;
 esac
@@ -167,7 +168,11 @@ impl Desk {
             fs::write(&program, script).unwrap();
             fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         }
-        fs::write(path("config/cimate/config"), "brightness=100\n").unwrap();
+        fs::write(
+            path("config/cimate/config.toml"),
+            "[color]\nbrightness = 100\n",
+        )
+        .unwrap();
         fs::write(path("video.mp4"), b"\0\0\0 ftypisom").unwrap();
         let kitty = Kitty::listen(&path("cimate-1"), accepts);
         let desk = Self { directory, kitty };
@@ -691,4 +696,42 @@ fn the_frame_rate_is_a_setting() {
         .collect();
     assert_eq!(rates.first(), Some(&"10"));
     assert_eq!(rates.last(), Some(&"2"));
+}
+
+#[test]
+fn the_look_applies_to_the_moving_wallpaper() {
+    let desk = Desk::new();
+    let script = FFMPEG.replace("921600", &(640 * 160 * 4).to_string());
+    fs::write(desk.path("bin/ffmpeg"), script).unwrap();
+    fs::write(
+        desk.path("config/cimate/config.toml"),
+        "[color]\nbrightness = 100\n[layout]\nfit = \"contain\"\n[animation]\nspeed = 2\n",
+    )
+    .unwrap();
+    desk.start("video.mp4");
+    desk.kitty.assert_moves();
+
+    let output = desk.cimate(&["config", "brightness", "90"]);
+    assert!(output.status.success(), "{output:?}");
+    desk.kitty.assert_moves();
+
+    let wallpaper = image::open(desk.path("data/cimate/wallpaper.png"))
+        .unwrap()
+        .into_rgb8();
+    let lit_rows = |rows: std::ops::Range<u32>| {
+        rows.filter(|&y| (0..1280).any(|x| wallpaper.get_pixel(x, y).0 != [0; 3]))
+            .count()
+    };
+    assert_eq!(lit_rows(0..200) + lit_rows(520..720), 0);
+    assert!(lit_rows(200..520) > 0);
+
+    let arguments = fs::read_to_string(desk.path("bin/ffmpeg.arguments")).unwrap();
+    assert!(arguments.lines().count() >= 4);
+    for line in arguments.lines() {
+        assert!(
+            line.contains("-vf setpts=PTS/2,fps=10,scale=640:160:flags=bilinear"),
+            "{line}"
+        );
+    }
+    assert_eq!(desk.message(), "");
 }

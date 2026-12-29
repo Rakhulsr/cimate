@@ -12,7 +12,7 @@ use image::{
 };
 
 use super::{Frame, Round};
-use crate::{Error, Result};
+use crate::{Error, Result, theme::Speed};
 
 const LARGEST_CANVAS: u64 = 4096 * 4096;
 const GIF_TRAILER: u8 = b';';
@@ -112,11 +112,12 @@ impl Clip {
 
 pub(super) struct Animation {
     clip: Clip,
+    speed: Speed,
     frames: Frames<'static>,
 }
 
 impl Animation {
-    pub fn open(path: &Path, format: Format) -> Result<Option<Self>> {
+    pub fn open(path: &Path, format: Format, speed: Speed) -> Result<Option<Self>> {
         let clip = Clip::read(path, format)?;
         let Some(mut frames) = clip.frames()? else {
             return Ok(None);
@@ -128,14 +129,24 @@ impl Animation {
         clip.decoded(second)?;
         clip.check_canvas(first.buffer().dimensions())?;
         let frames = clip.frames()?.ok_or_else(|| clip.no_frames())?;
-        Ok(Some(Self { clip, frames }))
+        Ok(Some(Self {
+            clip,
+            speed,
+            frames,
+        }))
     }
 }
 
 impl Round for Animation {
     fn next(&mut self) -> Result<Option<Frame>> {
         let next = self.frames.next().transpose();
-        Ok(self.clip.decoded(next)?.map(Frame::from))
+        Ok(self.clip.decoded(next)?.map(|frame| {
+            let frame = Frame::from(frame);
+            Frame {
+                delay: self.speed.shorten(frame.delay),
+                ..frame
+            }
+        }))
     }
 
     fn restart(&mut self) -> Result<()> {
@@ -152,7 +163,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::{
-        config::FrameRate,
+        config::Config,
         decoder::{self, Moving, Source},
     };
 
@@ -220,7 +231,7 @@ pub(super) mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("animation.bin");
         fs::write(&path, bytes).unwrap();
-        decoder::open(&path, (640, 360), FrameRate::default())
+        decoder::open(&path, &Config::default())
     }
 
     fn repeat(mut frames: Moving) -> impl Iterator<Item = Result<Frame>> {
@@ -267,6 +278,19 @@ pub(super) mod tests {
         let frames = animation(&gif(images.clone())).take(7);
         for (frame, expected) in frames.zip(images.iter().cycle()) {
             assert_eq!(frame.unwrap().image, *expected);
+        }
+    }
+
+    #[test]
+    fn the_speed_changes_every_delay() {
+        for (speed, expected) in [(0.5, [200, 40, 600]), (2.0, [50, 10, 150])] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("animation.gif");
+            fs::write(&path, tiny_frames_gif((3, 2), &[0, 2, 30])).unwrap();
+            let speed = Speed::try_from(speed).unwrap();
+            let mut frames = Animation::open(&path, Format::Gif, speed).unwrap().unwrap();
+            let delays = expected.map(|_| frames.next().unwrap().unwrap().delay.as_millis());
+            assert_eq!(delays, expected);
         }
     }
 
@@ -348,9 +372,7 @@ pub(super) mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("animation.gif");
         fs::write(&path, tiny_frames_gif((2, 2), &[10, 10])).unwrap();
-        let Source::Moving(frames) =
-            decoder::open(&path, (640, 360), FrameRate::default()).unwrap()
-        else {
+        let Source::Moving(frames) = decoder::open(&path, &Config::default()).unwrap() else {
             panic!("taken for a still");
         };
         fs::remove_file(&path).unwrap();

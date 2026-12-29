@@ -7,35 +7,49 @@ use std::{
 use image::RgbaImage;
 
 use super::{Frame, Round};
-use crate::{Error, Result, config::FrameRate};
+use crate::{
+    Error, Result,
+    config::{Config, FrameRate},
+    theme::{Fit, Speed},
+    wallpaper::visible_detail,
+};
 
 const DECODER_THREADS: &str = "2";
+const PROBED_SIZE: &str = "scale=1280:1280:force_original_aspect_ratio=decrease";
 
 struct Clip {
     path: PathBuf,
     width: u32,
     height: u32,
     rate: FrameRate,
+    speed: Speed,
+    fit: Fit,
 }
 
 impl Clip {
     fn command(&self) -> Command {
-        let (width, height) = (self.width, self.height);
         let mut command = Command::new("ffmpeg");
+        read_input(&mut command, &self.path)
+            .args(["-pix_fmt", "rgba", "-f", "rawvideo", "-vf"])
+            .arg(self.filter());
         command
-            .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file"])
-            .args(["-threads", DECODER_THREADS, "-i"])
-            .arg(&self.path)
-            .args(["-an", "-sn", "-dn", "-pix_fmt", "rgba", "-f", "rawvideo"])
-            .arg("-vf")
-            .arg(format!(
-                "fps={},\
-                 scale={width}:{height}:force_original_aspect_ratio=increase:flags=bilinear,\
-                 crop={width}:{height}",
-                self.rate
-            ))
-            .stdin(Stdio::null());
-        command
+    }
+
+    fn filter(&self) -> String {
+        let (width, height) = (self.width, self.height);
+        let speed = if self.speed == Speed::default() {
+            String::new()
+        } else {
+            format!("setpts=PTS/{},", self.speed.factor())
+        };
+        let scale = match self.fit {
+            Fit::Cover => format!(
+                "scale={width}:{height}:force_original_aspect_ratio=increase:flags=bilinear,\
+                 crop={width}:{height}"
+            ),
+            Fit::Contain => format!("scale={width}:{height}:flags=bilinear"),
+        };
+        format!("{speed}fps={},{scale}", self.rate)
     }
 
     fn start(&self) -> Result<Decoding> {
@@ -64,11 +78,46 @@ impl Clip {
     }
 
     fn failure(&self, reason: impl Into<String>) -> Error {
-        Error::Video {
-            path: self.path.clone(),
-            reason: reason.into(),
-        }
+        failure(&self.path, reason)
     }
+}
+
+fn read_input<'a>(command: &'a mut Command, path: &Path) -> &'a mut Command {
+    command
+        .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file"])
+        .args(["-threads", DECODER_THREADS, "-i"])
+        .arg(path)
+        .args(["-an", "-sn", "-dn"])
+        .stdin(Stdio::null())
+}
+
+fn failure(path: &Path, reason: impl Into<String>) -> Error {
+    Error::Video {
+        path: path.to_owned(),
+        reason: reason.into(),
+    }
+}
+
+fn dimensions(path: &Path) -> Result<(u32, u32)> {
+    let probe = read_input(&mut Command::new("ffmpeg"), path)
+        .args(["-vf", PROBED_SIZE, "-frames:v", "1"])
+        .args(["-c:v", "ppm", "-f", "image2pipe", "pipe:1"])
+        .output()
+        .map_err(Error::Ffmpeg)?;
+    ppm_dimensions(&probe.stdout).ok_or_else(|| {
+        let message = String::from_utf8_lossy(&probe.stderr);
+        failure(path, first_reason(&message))
+    })
+}
+
+fn ppm_dimensions(image: &[u8]) -> Option<(u32, u32)> {
+    let header = String::from_utf8_lossy(&image[..image.len().min(32)]);
+    let mut words = header.split_ascii_whitespace();
+    if words.next() != Some("P6") {
+        return None;
+    }
+    let mut side = || words.next()?.parse::<u32>().ok().filter(|side| *side > 0);
+    Some((side()?, side()?))
 }
 
 struct Decoding {
@@ -105,12 +154,21 @@ pub(super) struct Video {
 }
 
 impl Video {
-    pub fn open(path: &Path, (width, height): (u32, u32), rate: FrameRate) -> Result<Opened> {
+    pub fn open(path: &Path, config: &Config) -> Result<Opened> {
+        let path = std::path::absolute(path).map_err(|source| Error::access(path, source))?;
+        let fit = config.theme.layout.fit;
+        let original = match fit {
+            Fit::Cover => (1, 1),
+            Fit::Contain => dimensions(&path)?,
+        };
+        let (width, height) = visible_detail(original, config);
         let clip = Clip {
-            path: std::path::absolute(path).map_err(|source| Error::access(path, source))?,
+            path,
             width,
             height,
-            rate,
+            rate: config.frame_rate,
+            speed: config.theme.animation.speed,
+            fit,
         };
         let probe = clip
             .command()
@@ -191,6 +249,42 @@ mod tests {
             ("", "it has no video"),
         ] {
             assert_eq!(first_reason(message), reason);
+        }
+    }
+
+    fn filter(theme: &str) -> String {
+        let theme: crate::theme::Theme = toml_edit::de::from_str(theme).unwrap();
+        Clip {
+            path: PathBuf::new(),
+            width: 64,
+            height: 36,
+            rate: FrameRate::default(),
+            speed: theme.animation.speed,
+            fit: theme.layout.fit,
+        }
+        .filter()
+    }
+
+    #[test]
+    fn the_theme_decides_how_ffmpeg_prepares_the_frames() {
+        assert_eq!(
+            filter(""),
+            "fps=10,scale=64:36:force_original_aspect_ratio=increase:flags=bilinear,crop=64:36"
+        );
+        assert_eq!(
+            filter("[layout]\nfit = \"contain\"\n[animation]\nspeed = 2.5"),
+            "setpts=PTS/2.5,fps=10,scale=64:36:flags=bilinear"
+        );
+    }
+
+    #[test]
+    fn the_size_of_a_video_is_read_from_its_first_frame() {
+        assert_eq!(
+            ppm_dimensions(b"P6\n1280 720\n255\n\0\xff"),
+            Some((1280, 720))
+        );
+        for bytes in [&b""[..], b"P6", b"P6\n12", b"P6\n0 5\n255\n", b"P5\n1 1\n"] {
+            assert_eq!(ppm_dimensions(bytes), None);
         }
     }
 }

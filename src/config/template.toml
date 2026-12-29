@@ -1,0 +1,47 @@
+# Settings of cimate. Every line may be left out.
+
+# The look to start from: "default", "airy", "chunky" or "mono".
+# Remove the "# " before a value below to change that part of it.
+theme = "default"
+
+[wallpaper]
+# WIDTHxHEIGHT from 640x360 to 7680x4320, best the resolution of the screen
+size = "1920x1080"
+# Frames per second of a moving wallpaper, from 1 to 30
+fps = 10
+
+[ascii]
+# Which characters are used: "minimal", "standard", "detailed" or "blocks"
+# charset = "standard"
+# Your own characters from dark to bright, used instead of charset
+# custom_chars = " .:-=+*#%@"
+# Size of the characters, 1 (fine) and up
+# pixel_size = 1
+# Empty pixels between the characters, 0 and up
+# spacing = 0
+# Use dense characters for dark areas and thin ones for bright areas
+# invert = false
+
+[color]
+# How bright the wallpaper is, in percent from 0 (black) to 100
+brightness = 15
+# "original", "grayscale", or "mono" for the single color of tint
+# mode = "original"
+# Color of every character when mode is "mono"
+# tint = "#FFFFFF"
+# "terminal" for the background of the terminal, or a color like "#101020"
+# background = "#000000"
+# Above 1.0 for stronger contrast, below for softer
+# contrast = 1.0
+# Leave areas darker than this empty, in percent from 0 to 100
+# dark_cutoff = 0
+
+[layout]
+# "cover" fills the window and crops the edges, "contain" shows the whole image
+# fit = "cover"
+# Empty characters around the image, 0 and up
+# padding = 0
+
+[animation]
+# Playback speed of videos and animations, from 0.1 to 10.0
+# speed = 1.0

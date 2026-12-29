@@ -8,24 +8,28 @@ use std::{
 };
 
 use image::{
-    ExtendedColorType, GenericImageView, ImageEncoder, ImageFormat, Rgb, RgbImage, Rgba,
+    DynamicImage, GenericImageView, ImageBuffer, ImageEncoder, ImageFormat, Pixel, Rgb, RgbImage,
+    Rgba, RgbaImage,
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
+use serde::Deserialize;
 
 use crate::{
     Error, Result,
     ascii::{
-        AsciiGrid, SAMPLE_COLUMNS, SAMPLE_ROWS,
-        font::{self, CELL_HEIGHT, CELL_WIDTH},
+        AsciiGrid, Pitch, SAMPLE_COLUMNS, SAMPLE_ROWS,
+        font::{self, CELL_WIDTH},
     },
-    config::{Brightness, base_directory},
+    config::{Brightness, Config, base_directory},
+    theme::{Background, Fit, Theme},
 };
 
 const SMALLEST: (u32, u32) = (640, 360);
 const LARGEST: (u32, u32) = (7680, 4320);
 const LARGEST_MOVING: (u32, u32) = (1280, 720);
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Hash, PartialEq, Eq)]
+#[serde(try_from = "String")]
 pub struct Size {
     width: u32,
     height: u32,
@@ -45,24 +49,30 @@ impl Size {
         }
     }
 
-    pub fn visible_detail(self) -> (u32, u32) {
-        let (columns, rows) = self.cells();
-        (
-            u32::from(columns.get()) * SAMPLE_COLUMNS,
-            u32::from(rows.get()) * SAMPLE_ROWS,
-        )
-    }
-
-    fn cells(self) -> (NonZeroU16, NonZeroU16) {
-        let cells = |pixels: u32, cell: u32| {
-            u16::try_from(pixels / cell)
-                .ok()
-                .and_then(NonZeroU16::new)
-                .unwrap_or(NonZeroU16::MIN)
+    fn cells(self, image: (u32, u32), theme: &Theme) -> (NonZeroU16, NonZeroU16) {
+        let pitch = Pitch::of(theme);
+        let padding = theme.layout.padding.get().saturating_mul(2);
+        let most = |pixels: u32, pitch: u32| {
+            let cells = (pixels / pitch).saturating_sub(padding);
+            u16::try_from(cells).unwrap_or(u16::MAX).max(1)
+        };
+        let columns = most(self.width, pitch.width);
+        let rows = most(self.height, pitch.height);
+        let (columns, rows) = match theme.layout.fit {
+            Fit::Cover => (columns, rows),
+            Fit::Contain => {
+                let wide = f64::from(image.0.max(1)) / f64::from(pitch.width);
+                let tall = f64::from(image.1.max(1)) / f64::from(pitch.height);
+                let scale = (f64::from(columns) / wide).min(f64::from(rows) / tall);
+                (
+                    ((wide * scale).round() as u16).clamp(1, columns),
+                    ((tall * scale).round() as u16).clamp(1, rows),
+                )
+            }
         };
         (
-            cells(self.width, CELL_WIDTH),
-            cells(self.height, CELL_HEIGHT),
+            NonZeroU16::new(columns).unwrap_or(NonZeroU16::MIN),
+            NonZeroU16::new(rows).unwrap_or(NonZeroU16::MIN),
         )
     }
 }
@@ -102,42 +112,111 @@ impl FromStr for Size {
     }
 }
 
-pub fn render<I>(image: I, size: Size, brightness: Brightness) -> RgbImage
+impl TryFrom<String> for Size {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> std::result::Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+pub fn visible_detail(image: (u32, u32), config: &Config) -> (u32, u32) {
+    let (columns, rows) = config.size.cells(image, &config.theme);
+    let height = u32::from(rows.get()) * SAMPLE_ROWS;
+    let most_wide = u32::from(columns.get()) * SAMPLE_COLUMNS * 2;
+    let aspect = match config.theme.layout.fit {
+        Fit::Cover => {
+            f64::from(columns.get()) / f64::from(rows.get()) * Pitch::of(&config.theme).aspect()
+        }
+        Fit::Contain => f64::from(image.0.max(1)) / f64::from(image.1.max(1)),
+    };
+    let width = (f64::from(height) * aspect).round() as u32;
+    (width.clamp(1, most_wide), height)
+}
+
+pub fn render<I>(image: I, config: &Config) -> DynamicImage
 where
     I: GenericImageView<Pixel = Rgba<u8>>,
 {
-    let grid = arrange(&image, size);
+    let grid = arrange(&image, config);
     drop(image);
-    draw(&grid, size, brightness)
+    draw(&grid, config)
 }
 
-pub fn draw(grid: &AsciiGrid, size: Size, brightness: Brightness) -> RgbImage {
-    let left = (size.width - u32::from(grid.columns()) * CELL_WIDTH) / 2;
-    let top = (size.height - u32::from(grid.rows()) * CELL_HEIGHT) / 2;
+pub fn draw(grid: &AsciiGrid, config: &Config) -> DynamicImage {
+    let Size { width, height } = config.size;
+    match config.theme.color.background {
+        Background::Solid(background) => {
+            let canvas = RgbImage::from_pixel(width, height, Rgb(background));
+            paint(canvas, grid, config, |color, alpha| {
+                Rgb(std::array::from_fn(|channel| {
+                    let ink = u16::from(color[channel]) * u16::from(alpha);
+                    let rest = u16::from(background[channel]) * u16::from(255 - alpha);
+                    ((ink + rest) / 255) as u8
+                }))
+            })
+            .into()
+        }
+        Background::Terminal => {
+            let canvas = RgbaImage::new(width, height);
+            paint(canvas, grid, config, |[red, green, blue], alpha| {
+                Rgba([red, green, blue, alpha])
+            })
+            .into()
+        }
+    }
+}
 
-    let mut canvas = RgbImage::new(size.width, size.height);
+fn paint<P>(
+    mut canvas: ImageBuffer<P, Vec<u8>>,
+    grid: &AsciiGrid,
+    config: &Config,
+    shade: impl Fn([u8; 3], u8) -> P,
+) -> ImageBuffer<P, Vec<u8>>
+where
+    P: Pixel<Subpixel = u8>,
+{
+    let (width, height) = canvas.dimensions();
+    let pitch = Pitch::of(&config.theme);
+    let pixel = config.theme.ascii.pixel_size.get();
+    let spacing = config.theme.ascii.spacing.get();
+    let start = |cells: u16, pitch: u32, side: u32| {
+        let used = u32::from(cells)
+            .saturating_mul(pitch)
+            .saturating_sub(spacing);
+        side.saturating_sub(used) / 2
+    };
+    let left = start(grid.columns(), pitch.width, width);
+    let top = start(grid.rows(), pitch.height, height);
+    let block = |origin: u32, offset: u32, side: u32| {
+        let first = origin.saturating_add(offset.saturating_mul(pixel));
+        first.min(side)..first.saturating_add(pixel).min(side)
+    };
+
     for (row, line) in (0u32..).zip(grid.lines()) {
+        let cell_top = top.saturating_add(row.saturating_mul(pitch.height));
         for (column, cell) in (0u32..).zip(line) {
-            let color = dim(cell.color(), brightness);
+            let cell_left = left.saturating_add(column.saturating_mul(pitch.width));
+            let color = dim(cell.color(), config.theme.brightness());
             for (offset, &alpha) in (0u32..).zip(font::bitmap(cell.glyph())) {
-                let shade = |channel: u8| (u16::from(channel) * u16::from(alpha) / 255) as u8;
-                canvas.put_pixel(
-                    left + column * CELL_WIDTH + offset % CELL_WIDTH,
-                    top + row * CELL_HEIGHT + offset / CELL_WIDTH,
-                    Rgb(color.map(shade)),
-                );
+                let ink = shade(color, alpha);
+                for y in block(cell_top, offset / CELL_WIDTH, height) {
+                    for x in block(cell_left, offset % CELL_WIDTH, width) {
+                        canvas.put_pixel(x, y, ink);
+                    }
+                }
             }
         }
     }
     canvas
 }
 
-pub fn arrange<I>(image: &I, size: Size) -> AsciiGrid
+pub fn arrange<I>(image: &I, config: &Config) -> AsciiGrid
 where
     I: GenericImageView<Pixel = Rgba<u8>>,
 {
-    let (columns, rows) = size.cells();
-    AsciiGrid::fill(image, columns, rows)
+    let (columns, rows) = config.size.cells(image.dimensions(), &config.theme);
+    AsciiGrid::fill(image, columns, rows, &config.theme)
 }
 
 fn dim(color: [u8; 3], brightness: Brightness) -> [u8; 3] {
@@ -158,7 +237,7 @@ pub enum Encoding {
     Small,
 }
 
-pub fn encode(wallpaper: &RgbImage, encoding: Encoding) -> Result<Vec<u8>> {
+pub fn encode(wallpaper: &DynamicImage, encoding: Encoding) -> Result<Vec<u8>> {
     let (compression, filter) = match encoding {
         Encoding::Quick => (CompressionType::Fast, FilterType::Adaptive),
         Encoding::Small => (CompressionType::Level(6), FilterType::NoFilter),
@@ -166,17 +245,17 @@ pub fn encode(wallpaper: &RgbImage, encoding: Encoding) -> Result<Vec<u8>> {
     let mut png = Vec::new();
     PngEncoder::new_with_quality(&mut png, compression, filter)
         .write_image(
-            wallpaper,
+            wallpaper.as_bytes(),
             wallpaper.width(),
             wallpaper.height(),
-            ExtendedColorType::Rgb8,
+            wallpaper.color().into(),
         )
         .map_err(Error::Encode)?;
     Ok(png)
 }
 
 // The terminal may read the file at any moment, so it is replaced in one step.
-pub fn save(wallpaper: &RgbImage, path: &Path) -> Result<()> {
+pub fn save(wallpaper: &DynamicImage, path: &Path) -> Result<()> {
     let write_error = |source| Error::Write {
         path: path.to_owned(),
         source,
@@ -196,9 +275,8 @@ pub fn save(wallpaper: &RgbImage, path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use image::RgbaImage;
-
     use super::*;
+    use crate::ascii::font::CELL_HEIGHT;
 
     fn gradient(width: u32, height: u32) -> RgbaImage {
         RgbaImage::from_fn(width, height, |x, y| {
@@ -206,12 +284,19 @@ mod tests {
         })
     }
 
-    fn full() -> Brightness {
-        "100".parse().unwrap()
+    fn look(size: &str, theme: &str) -> Config {
+        let mut theme: Theme = toml_edit::de::from_str(theme).unwrap();
+        let full = "100".parse().unwrap();
+        theme.color.brightness.get_or_insert(full);
+        Config {
+            size: size.parse().unwrap(),
+            theme,
+            ..Config::default()
+        }
     }
 
     fn drawn(image: &RgbaImage) -> RgbImage {
-        render(image.clone(), standard(), full())
+        render(image.clone(), &look("1920x1080", "")).into_rgb8()
     }
 
     fn standard() -> Size {
@@ -222,7 +307,7 @@ mod tests {
     fn every_cell_is_one_glyph_in_one_color_on_black() {
         let image = gradient(320, 180);
         let wallpaper = drawn(&image);
-        let grid = arrange(&image, standard());
+        let grid = arrange(&image, &look("1920x1080", ""));
         assert_eq!((grid.columns(), grid.rows()), (480, 135));
 
         for (row, line) in (0u32..).zip(grid.lines()) {
@@ -286,11 +371,12 @@ mod tests {
     fn a_picture_with_only_the_visible_detail_is_not_cropped() {
         for size in ["1280x720", "1280x535", "106x720"] {
             let (width, height) = size.split_once('x').unwrap();
-            let size = Size {
+            let mut config = look("640x360", "");
+            config.size = Size {
                 width: width.parse().unwrap(),
                 height: height.parse().unwrap(),
             };
-            let (width, height) = size.visible_detail();
+            let (width, height) = visible_detail((1, 1), &config);
             let image = RgbaImage::from_fn(width, height, |x, y| {
                 let edge = x < 2 || y < 4 || x >= width - 2 || y >= height - 4;
                 if edge {
@@ -299,7 +385,7 @@ mod tests {
                     Rgba([0, 0, 0, 255])
                 }
             });
-            let grid = arrange(&image, size);
+            let grid = arrange(&image, &config);
             let lines: Vec<_> = grid.lines().collect();
             let last = lines.len() - 1;
             for line in [lines[0], lines[last]] {
@@ -317,11 +403,11 @@ mod tests {
 
     #[test]
     fn an_encoded_frame_is_the_same_picture() {
-        let wallpaper = drawn(&gradient(8, 8));
+        let wallpaper = DynamicImage::from(drawn(&gradient(8, 8)));
         let sizes = [Encoding::Quick, Encoding::Small].map(|encoding| {
             let png = encode(&wallpaper, encoding).unwrap();
             let decoded = image::load_from_memory(&png).unwrap();
-            assert_eq!(decoded.into_rgb8(), wallpaper);
+            assert_eq!(decoded, wallpaper);
             png.len()
         });
         assert!(sizes[1] < sizes[0], "{sizes:?}");
@@ -330,9 +416,9 @@ mod tests {
     #[test]
     fn brightness_scales_every_color_and_size_sets_the_canvas() {
         let white = RgbaImage::from_pixel(16, 9, Rgba([255; 4]));
-        let size: Size = "641x363".parse().unwrap();
         for (percent, brightest) in [("0", 0), ("40", 102), ("100", 255)] {
-            let wallpaper = render(white.clone(), size, percent.parse().unwrap());
+            let config = look("641x363", &format!("[color]\nbrightness = {percent}"));
+            let wallpaper = render(white.clone(), &config).into_rgb8();
             assert_eq!(wallpaper.dimensions(), (641, 363));
             let found = wallpaper.into_raw().into_iter().max().unwrap();
             assert!(found <= brightest && found >= brightest / 2, "{found}");
@@ -343,10 +429,10 @@ mod tests {
     fn saving_creates_the_directory_and_leaves_no_partial_file() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("nested/wallpaper.png");
-        let wallpaper = drawn(&gradient(8, 8));
+        let wallpaper = DynamicImage::from(drawn(&gradient(8, 8)));
         save(&wallpaper, &path).unwrap();
         save(&wallpaper, &path).unwrap();
-        assert_eq!(image::open(&path).unwrap().into_rgb8(), wallpaper);
+        assert_eq!(image::open(&path).unwrap(), wallpaper);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 
@@ -355,7 +441,117 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("file");
         fs::write(&file, b"").unwrap();
-        let result = save(&drawn(&gradient(8, 8)), &file.join("wallpaper.png"));
+        let result = save(&drawn(&gradient(8, 8)).into(), &file.join("wallpaper.png"));
         assert!(matches!(result, Err(Error::Write { .. })));
+    }
+
+    fn lit(wallpaper: &DynamicImage) -> (u32, u32, u32, u32) {
+        let pixels = wallpaper.to_rgb8();
+        let inked = || pixels.enumerate_pixels().filter(|(_, _, p)| p.0 != [0; 3]);
+        (
+            inked().map(|(x, _, _)| x).min().unwrap(),
+            inked().map(|(_, y, _)| y).min().unwrap(),
+            inked().map(|(x, _, _)| x).max().unwrap(),
+            inked().map(|(_, y, _)| y).max().unwrap(),
+        )
+    }
+
+    fn white(width: u32, height: u32) -> RgbaImage {
+        RgbaImage::from_pixel(width, height, Rgba([255; 4]))
+    }
+
+    #[test]
+    fn larger_pixels_are_the_same_glyphs_enlarged() {
+        let image = gradient(64, 36);
+        let small = render(image.clone(), &look("640x360", "")).into_rgb8();
+        let large = render(image, &look("1920x1080", "[ascii]\npixel_size = 3")).into_rgb8();
+        for (x, y, pixel) in large.enumerate_pixels() {
+            assert_eq!(pixel, small.get_pixel(x / 3, y / 3));
+        }
+    }
+
+    #[test]
+    fn spacing_leaves_empty_lines_between_the_glyphs() {
+        let config = look("640x360", "[ascii]\nspacing = 4");
+        let grid = arrange(&white(16, 9), &config);
+        assert_eq!((grid.columns(), grid.rows()), (80, 30));
+        let wallpaper = draw(&grid, &config).into_rgb8();
+        for (x, y, pixel) in wallpaper.enumerate_pixels() {
+            let is_gap = (x + 8 - 2) % 8 >= 4 || (y + 12 - 2) % 12 >= 8;
+            assert!(!is_gap || pixel.0 == [0; 3], "{x}x{y}");
+        }
+    }
+
+    #[test]
+    fn contain_shows_the_whole_image_in_the_middle() {
+        for (width, height, columns, rows) in
+            [(100, 100, 90, 45), (400, 100, 160, 20), (100, 400, 23, 45)]
+        {
+            let config = look("640x360", "[layout]\nfit = \"contain\"");
+            let grid = arrange(&white(width, height), &config);
+            assert_eq!((grid.columns(), grid.rows()), (columns, rows));
+            let (left, top, right, bottom) = lit(&draw(&grid, &config));
+            assert!(left.abs_diff(639 - right) <= 4, "{left} {right}");
+            assert!(top.abs_diff(359 - bottom) <= 8, "{top} {bottom}");
+        }
+    }
+
+    #[test]
+    fn padding_keeps_the_edges_empty() {
+        let config = look("640x360", "[layout]\npadding = 3");
+        let (left, top, right, bottom) = lit(&render(white(16, 9), &config));
+        assert!(left >= 12 && right < 640 - 12, "{left} {right}");
+        assert!(top >= 24 && bottom < 360 - 24, "{top} {bottom}");
+    }
+
+    #[test]
+    fn a_solid_background_shows_between_the_ink() {
+        let config = look("640x360", "[color]\nbackground = \"#102030\"");
+        let blank = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 255]));
+        let wallpaper = render(blank, &config).into_rgb8();
+        assert!(wallpaper.pixels().all(|pixel| pixel.0 == [16, 32, 48]));
+    }
+
+    #[test]
+    fn a_terminal_background_is_transparent_between_the_ink() {
+        let config = look("640x360", "[color]\nbackground = \"terminal\"");
+        let wallpaper = render(white(16, 9), &config);
+        assert_eq!(wallpaper.color(), image::ColorType::Rgba8);
+        let solid = render(white(16, 9), &look("640x360", "")).into_rgb8();
+        for (clear, solid) in wallpaper.to_rgba8().pixels().zip(solid.pixels()) {
+            assert_eq!(clear.0, [255, 255, 255, solid.0[0]]);
+        }
+    }
+
+    #[test]
+    fn extreme_values_never_fail() {
+        let most = u32::MAX;
+        for (pixel, spacing, padding) in [
+            (most, 0, 0),
+            (1, most, 0),
+            (1, 0, most),
+            (most, most, most),
+            (200, 1, 0),
+            (100, 300, 40),
+        ] {
+            for fit in ["cover", "contain"] {
+                for (width, height) in [(1, 1), (3000, 2), (2, 3000)] {
+                    let theme = format!(
+                        "[ascii]\npixel_size = {pixel}\nspacing = {spacing}\n\
+                         [layout]\npadding = {padding}\nfit = \"{fit}\""
+                    );
+                    let mut config = look("640x360", &theme);
+                    let image = white(width, height);
+                    assert_eq!(render(image.clone(), &config).width(), 640);
+                    config.size = Size {
+                        width: 106,
+                        height: 1,
+                    };
+                    assert_eq!(render(image, &config).height(), 1);
+                    let (wide, tall) = visible_detail((width, height), &config);
+                    assert!(wide > 0 && tall > 0);
+                }
+            }
+        }
     }
 }

@@ -8,7 +8,7 @@ use image::{
     metadata::Orientation,
 };
 
-use crate::{Error, Result, config::FrameRate};
+use crate::{Error, Result, config::Config};
 use animation::Animation;
 use video::{Opened, Video};
 
@@ -29,7 +29,8 @@ pub enum Source {
     Moving(Moving),
 }
 
-pub fn open(path: &Path, video_size: (u32, u32), video_rate: FrameRate) -> Result<Source> {
+pub fn open(path: &Path, config: &Config) -> Result<Source> {
+    let speed = config.theme.animation.speed;
     let format = ImageReader::open(path)
         .and_then(ImageReader::with_guessed_format)
         .map_err(|source| Error::Read {
@@ -38,11 +39,11 @@ pub fn open(path: &Path, video_size: (u32, u32), video_rate: FrameRate) -> Resul
         })?
         .format();
     let animation = match format {
-        Some(ImageFormat::Gif) => Animation::open(path, animation::Format::Gif)?,
-        Some(ImageFormat::WebP) => Animation::open(path, animation::Format::WebP)?,
+        Some(ImageFormat::Gif) => Animation::open(path, animation::Format::Gif, speed)?,
+        Some(ImageFormat::WebP) => Animation::open(path, animation::Format::WebP, speed)?,
         Some(_) => None,
         None => {
-            return Ok(match Video::open(path, video_size, video_rate)? {
+            return Ok(match Video::open(path, config)? {
                 Opened::Still(image) => Source::Still(Picture {
                     pixels: image.into(),
                     orientation: Orientation::NoTransforms,
@@ -210,7 +211,7 @@ mod tests {
         let path = directory.path().join("missing.png");
         assert!(matches!(decode(&path), Err(Error::Read { .. })));
         assert!(matches!(
-            open(&path, (640, 360), FrameRate::default()),
+            open(&path, &Config::default()),
             Err(Error::Read { .. })
         ));
     }
@@ -222,7 +223,7 @@ mod tests {
         fs::write(&path, animation::tests::tiny_frames_gif((0, 0), &[10])).unwrap();
         for result in [
             decode(&path).map(Source::Still),
-            open(&path, (640, 360), FrameRate::default()),
+            open(&path, &Config::default()),
         ] {
             assert!(matches!(
                 result,
@@ -242,8 +243,7 @@ mod tests {
         let original = RgbaImage::from_pixel(6, 4, Rgba([200, 30, 10, 255]));
         for format in [ImageFormat::Png, ImageFormat::WebP, ImageFormat::Gif] {
             original.save_with_format(&path, format).unwrap();
-            let Source::Still(picture) = open(&path, (640, 360), FrameRate::default()).unwrap()
-            else {
+            let Source::Still(picture) = open(&path, &Config::default()).unwrap() else {
                 panic!("{format:?} was taken for an animation");
             };
             assert_eq!(seen(&picture), original, "{format:?}");
