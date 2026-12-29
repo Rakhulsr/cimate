@@ -24,3 +24,21 @@ Kitty keeps the wallpaper loaded. Proportional memory (PSS) of Kitty 0.51.1 with
 | 960x540 | 70 MB | 8 MB |
 | 1920x1080 | 77 MB | 15 MB |
 | 3840x2160 | 85 MB | 23 MB |
+
+## Moving wallpapers
+
+A 640x480 H.264 video of 4 seconds, shown at 1280x720 and `brightness` 15 in Kitty 0.51.1 with one window. One run of 10 seconds each. Processor time is a share of one core, memory is PSS without memory on the graphics card.
+
+| Wallpaper | Kitty | `cimate` | Memory of Kitty | Memory of `cimate` |
+|:--|--:|--:|--:|--:|
+| none | 0.3% | | 125 MB | |
+| still image | 0.2% | | 141 MB | |
+| video, `fps` 5 | 6.3% | 0.4% | 155 MB | 10 MB |
+| video, `fps` 10 | 11.5% | 0.8% | 155 MB | 9 MB |
+| video, `fps` 15 | 17.9% | 1.1% | 155 MB | 8 MB |
+
+Every separately started Kitty draws the frames itself, so each costs what is shown for Kitty here. Windows and tabs of one Kitty share that. While no Kitty is open, `cimate` uses 0.0% and 8 MB.
+
+During the first round, while the frames are drawn and stored, `cimate` itself takes about 36% at 10 frames per second, and `ffmpeg` runs beside it. A video too long to be stored stays at that kind of cost.
+
+The stored frames of this video take 5.6 MB on disk. They are read one at a time, so memory does not depend on the length of the video.

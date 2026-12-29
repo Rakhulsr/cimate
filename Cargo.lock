@@ -144,6 +144,7 @@ dependencies = [
  "clap",
  "image",
  "predicates",
+ "rustix",
  "tempfile",
  "thiserror",
 ]

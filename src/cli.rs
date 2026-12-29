@@ -1,12 +1,15 @@
 use std::path::PathBuf;
 
-use cimate::{config::Brightness, wallpaper::Size};
+use cimate::{
+    config::{Brightness, FrameRate},
+    wallpaper::Size,
+};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Turn an image into an ASCII art terminal background",
+    about = "Turn an image or a video into an ASCII art terminal background",
     disable_help_subcommand = true
 )]
 pub struct Cli {
@@ -18,7 +21,7 @@ pub struct Cli {
 pub enum Command {
     #[command(about = "Set up Kitty, once")]
     Init,
-    #[command(about = "Set an image as ASCII art background of Kitty")]
+    #[command(about = "Set an image or a video as ASCII art background of Kitty")]
     Convert { image_path: PathBuf },
     #[command(about = "Show or change the settings", disable_help_subcommand = true)]
     Config {
@@ -33,4 +36,6 @@ pub enum Setting {
     Brightness { percent: Brightness },
     #[command(about = "WIDTHxHEIGHT from 640x360 to 7680x4320, default 1920x1080")]
     Size { pixels: Size },
+    #[command(about = "Frames per second of a moving wallpaper, from 1 to 30, default 10")]
+    Fps { rate: FrameRate },
 }

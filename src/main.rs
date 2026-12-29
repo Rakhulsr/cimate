@@ -1,28 +1,32 @@
 mod cli;
 
+use std::io::{self, Write};
+
 use cimate::commands;
 use clap::Parser;
 
 use cli::{Cli, Command, Setting};
 
 fn main() -> anyhow::Result<()> {
-    run(Cli::parse().command)?;
-    Ok(())
+    run(Cli::parse().command)
 }
 
-fn run(command: Command) -> cimate::Result<()> {
+fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Init => println!(
+        Command::Init => writeln!(
+            io::stdout(),
             "Kitty is set up in {}. Close every Kitty window, open it again, then run `cimate convert <IMAGE_PATH>`.",
             commands::init()?.display()
-        ),
+        )?,
         Command::Convert { image_path } => commands::convert(&image_path)?,
         Command::Config { setting: None } => {
             let config = commands::settings()?;
-            println!("brightness {}", config.brightness);
-            println!("size {}", config.size);
+            let mut stdout = io::stdout();
+            writeln!(stdout, "brightness {}", config.brightness)?;
+            writeln!(stdout, "size {}", config.size)?;
+            writeln!(stdout, "fps {}", config.frame_rate)?;
             if let Some(image) = config.image {
-                println!("image {}", image.display());
+                writeln!(stdout, "image {}", image.display())?;
             }
         }
         Command::Config {
@@ -31,6 +35,9 @@ fn run(command: Command) -> cimate::Result<()> {
         Command::Config {
             setting: Some(Setting::Size { pixels }),
         } => commands::set_size(pixels)?,
+        Command::Config {
+            setting: Some(Setting::Fps { rate }),
+        } => commands::set_frame_rate(rate)?,
     }
     Ok(())
 }
