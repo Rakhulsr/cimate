@@ -29,7 +29,7 @@ cimate config init               # writes config.toml to edit
 cimate --version                 # include this in bug reports
 ```
 
-The image is drawn with ASCII glyphs into a PNG, one glyph and one color per cell, and Kitty stretches it over the window while keeping its proportions. It is saved to `~/.local/share/cimate/wallpaper.png` and shown in every window of the current Kitty.
+The image is drawn with ASCII glyphs into a PNG, one glyph and one color per cell, and Kitty stretches it over the window while keeping its proportions. It is saved to `~/.local/share/cimate/wallpaper.png` and shown in every open Kitty.
 
 ### Themes
 

@@ -22,9 +22,10 @@ use rustix::{
     process::getuid,
 };
 
-use super::socket::{Parting, Request, Socket};
+use super::socket::{Parting, Request, Scope, Socket};
 use crate::{Error, Result};
 
+const SILENCE: Duration = Duration::from_secs(1);
 const GRACE: Duration = Duration::from_millis(100);
 const KNOCKING_TIME: Duration = Duration::from_secs(1);
 const KNOCKING_INTERVAL: Duration = Duration::from_millis(20);
@@ -74,13 +75,47 @@ impl Kitties {
         Ok(kitties)
     }
 
+    pub fn others() -> Result<Self> {
+        let mut others = Self {
+            arrivals: inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)
+                .map_err(|error| Error::Kitty(error.into()))?,
+            arriving: Vec::new(),
+            present: Vec::new(),
+            current: None,
+            requests: 0,
+            own: Self::own_address()?,
+        };
+        others.look_around();
+        others.arriving.retain(|arrival| arrival.path != others.own);
+        others.greet_arriving();
+        others.arriving.clear();
+        Ok(others)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.present.is_empty()
     }
 
     pub fn show(&mut self, png: &[u8]) -> Result<()> {
+        self.offer(png, Scope::OpenWindows)
+    }
+
+    pub fn show_and_keep(&mut self, png: &[u8]) -> Result<()> {
+        self.offer(png, Scope::OpenAndNewWindows)?;
+        while self.present.iter().any(Socket::is_awaited) {
+            let start = Instant::now();
+            self.serve(Some(SILENCE))?;
+            if start.elapsed() >= SILENCE {
+                break;
+            }
+        }
+        self.present.retain(|kitty| !kitty.is_awaited());
+        Ok(())
+    }
+
+    fn offer(&mut self, png: &[u8], scope: Scope) -> Result<()> {
         self.requests += 1;
-        let request = Rc::new(Request::new(png, self.requests).map_err(Error::Kitty)?);
+        let request = Rc::new(Request::new(png, self.requests, scope).map_err(Error::Kitty)?);
         for kitty in &mut self.present {
             kitty.offer(Rc::clone(&request));
         }

@@ -80,6 +80,13 @@ impl Kitty {
         frame.into_raw().into_iter().max().unwrap()
     }
 
+    fn shows(&self, still: &[u8]) -> bool {
+        self.frames
+            .try_iter()
+            .last()
+            .is_some_and(|png| png == still)
+    }
+
     fn assert_moves(&self) {
         self.forget_frames();
         let shown: Vec<u8> = (0..7).map(|_| self.next_brightest()).collect();
@@ -734,4 +741,73 @@ fn the_look_applies_to_the_moving_wallpaper() {
         );
     }
     assert_eq!(desk.message(), "");
+}
+
+#[test]
+fn a_still_image_replaces_the_moving_one_in_every_open_kitty() {
+    let desk = Desk::new();
+    let others = [desk.open_kitty(2), desk.open_kitty(3)];
+    let refusing = Kitty::listen(&desk.path("cimate-4"), false);
+    let unrelated = Kitty::listen(&desk.path("other-5"), true);
+    drop(UnixListener::bind(desk.path("cimate-6")).unwrap());
+    desk.start("video.mp4");
+    for kitty in &others {
+        kitty.assert_moves();
+    }
+
+    fs::copy("tests/fixtures/sample.png", desk.path("still.png")).unwrap();
+    desk.start("still.png");
+    for (setting, value) in [("brightness", "50"), ("size", "640x360"), ("fps", "5")] {
+        let wallpaper = fs::read(desk.path("data/cimate/wallpaper.png")).unwrap();
+        for kitty in &others {
+            assert!(kitty.shows(&wallpaper), "before {setting}");
+        }
+        let output = desk.cimate(&["config", setting, value]);
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert_eq!(desk.player(), None);
+    for kitty in [refusing, unrelated] {
+        assert!(kitty.frames.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_kitty_that_does_not_answer_holds_a_still_image_up_only_briefly() {
+    let desk = Desk::new();
+    let _silent = UnixListener::bind(desk.path("cimate-2")).unwrap();
+    let other = desk.open_kitty(3);
+    fs::copy("tests/fixtures/sample.png", desk.path("still.png")).unwrap();
+    let start = Instant::now();
+    desk.start("still.png");
+    assert!(start.elapsed() < Duration::from_secs(10));
+    let wallpaper = fs::read(desk.path("data/cimate/wallpaper.png")).unwrap();
+    assert!(other.shows(&wallpaper));
+}
+
+#[test]
+fn still_images_set_at_the_same_time_leave_every_kitty_with_the_last_one() {
+    let desk = Desk::new();
+    let other = desk.open_kitty(2);
+    let shades = [60, 120, 180, 240].map(|shade| {
+        let path = desk.path(&format!("{shade}.png"));
+        RgbaImage::from_pixel(8, 8, Rgba([shade, shade, shade, 255]))
+            .save(&path)
+            .unwrap();
+        path
+    });
+    for _ in 0..5 {
+        let rivals = shades.each_ref().map(|image| {
+            let mut rival = Command::new(assert_cmd::cargo::cargo_bin!("cimate"));
+            rival.arg("convert").arg(image);
+            desk.prepare(&mut rival)
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        });
+        for mut rival in rivals {
+            rival.wait().unwrap();
+        }
+        let wallpaper = fs::read(desk.path("data/cimate/wallpaper.png")).unwrap();
+        assert!(other.shows(&wallpaper));
+    }
 }

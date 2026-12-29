@@ -10,7 +10,7 @@ cimate config init                 # writes config.toml, keeps an existing one
 
 It is `$XDG_CONFIG_HOME/cimate/config.toml`, `~/.config/cimate/config.toml` by default. Edits apply the next time a wallpaper is drawn. Every line may be left out; a misspelled name or a value outside its range is an error that names the line, and the wallpaper stays as it was.
 
-Three settings can also be changed from the shell, which changes that one value in `config.toml` and redraws the last image right away:
+Three settings can also be changed from the shell, which changes that one value in `config.toml` and redraws the last image right away in every open Kitty:
 
 ```
 cimate config                      # show the current values

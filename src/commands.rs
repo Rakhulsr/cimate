@@ -109,6 +109,8 @@ fn present(drawn: &Drawn, image_path: &Path) -> Result<()> {
     kitty::set_background(&drawn.wallpaper)?;
     if drawn.moves {
         player::launch(image_path)?;
+    } else {
+        let _ = kitty::share_background(&drawn.wallpaper);
     }
     Ok(())
 }
