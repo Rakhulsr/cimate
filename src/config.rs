@@ -14,7 +14,7 @@ use serde::Deserialize;
 use toml_edit::{DocumentMut, Item, TomlError, Value};
 
 use crate::{
-    Error, Result,
+    Error, Result, file,
     state::State,
     theme::{Animation, Ascii, Coloring, Layout, Theme, builtin::BuiltIn},
     wallpaper::Size,
@@ -237,7 +237,7 @@ fn open(path: &Path, text: &str) -> Result<DocumentMut> {
 fn write(path: &Path, document: &DocumentMut) -> Result<()> {
     path.parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(path, document.to_string()))
+        .and_then(|()| file::write(path, document.to_string()))
         .map_err(|source| Error::access(path, source))
 }
 

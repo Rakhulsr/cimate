@@ -8,7 +8,7 @@ use std::{
     process::Command,
 };
 
-use crate::{Error, Result, config::base_directory};
+use crate::{Error, Result, config::base_directory, file};
 use kitties::Kitties;
 
 const OWN_FILE: &str = "cimate.conf";
@@ -26,7 +26,7 @@ pub fn init(directory: &Path, wallpaper: &Path) -> Result<()> {
     let own = directory.join(OWN_FILE);
     let settings = settings(wallpaper);
     if fs::read(&own).ok().as_deref() != Some(settings.as_bytes()) {
-        fs::write(&own, settings).map_err(|source| Error::access(&own, source))?;
+        file::write(&own, settings).map_err(|source| Error::access(&own, source))?;
     }
     include_own_file(directory)
 }
@@ -79,14 +79,14 @@ fn include_own_file(directory: &Path) -> Result<()> {
     if let Some(original) = existing {
         let backup = directory.join("kitty.conf.cimate-bak");
         if !backup.exists() {
-            fs::write(&backup, original).map_err(|source| Error::access(&backup, source))?;
+            file::write(&backup, original).map_err(|source| Error::access(&backup, source))?;
         }
     }
     if content.last().is_some_and(|&byte| byte != b'\n') {
         content.push(b'\n');
     }
     content.extend_from_slice(format!("include {OWN_FILE}\n").as_bytes());
-    fs::write(&main, content).map_err(|source| Error::access(&main, source))
+    file::write(&main, content).map_err(|source| Error::access(&main, source))
 }
 
 fn settings(wallpaper: &Path) -> String {

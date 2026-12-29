@@ -3,6 +3,7 @@ pub mod commands;
 pub mod config;
 pub mod decoder;
 pub mod error;
+mod file;
 pub mod player;
 pub mod state;
 pub mod terminal;

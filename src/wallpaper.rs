@@ -1,15 +1,15 @@
 use std::{
     fmt::{self, Display},
     fs,
+    io::{BufWriter, Write},
     num::NonZeroU16,
     path::{Path, PathBuf},
-    process,
     str::FromStr,
 };
 
 use image::{
-    DynamicImage, GenericImageView, ImageBuffer, ImageEncoder, ImageFormat, Pixel, Rgb, RgbImage,
-    Rgba, RgbaImage,
+    DynamicImage, GenericImageView, ImageBuffer, ImageEncoder, ImageFormat, ImageResult, Pixel,
+    Rgb, RgbImage, Rgba, RgbaImage,
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
 use serde::Deserialize;
@@ -21,6 +21,7 @@ use crate::{
         font::{self, CELL_WIDTH},
     },
     config::{Brightness, Config, base_directory},
+    file,
     theme::{Background, Fit, Theme},
 };
 
@@ -263,14 +264,12 @@ pub fn save(wallpaper: &DynamicImage, path: &Path) -> Result<()> {
     if let Some(directory) = path.parent() {
         fs::create_dir_all(directory).map_err(|source| write_error(source.into()))?;
     }
-    let partial = path.with_extension(format!("{}.part", process::id()));
-    let saved = wallpaper
-        .save_with_format(&partial, ImageFormat::Png)
-        .and_then(|()| Ok(fs::rename(&partial, path)?));
-    if saved.is_err() {
-        let _ = fs::remove_file(&partial);
-    }
-    saved.map_err(write_error)
+    file::replace(path, |file| -> ImageResult<()> {
+        let mut writer = BufWriter::new(file);
+        wallpaper.write_to(&mut writer, ImageFormat::Png)?;
+        Ok(writer.flush()?)
+    })
+    .map_err(write_error)
 }
 
 #[cfg(test)]
