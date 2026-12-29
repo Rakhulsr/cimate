@@ -2,11 +2,15 @@
 
 ## Settings
 
-| Setting | Allowed values | Default | What it does |
-|:--|:--|:--|:--|
-| `brightness` | whole number from `0` to `100` | `15` | How bright the wallpaper is. `0` is black, `100` is as bright as the image |
-| `size` | `WIDTHxHEIGHT`, from `640x360` to `7680x4320` | `1920x1080` | Size of the wallpaper in pixels. Use the resolution of the screen |
-| `fps` | whole number from `1` to `30` | `10` | Frames per second of a [moving wallpaper](#moving-wallpapers). Fewer cost less processor time |
+Everything works without a file. To change more than the three settings below, write the file once and edit it:
+
+```
+cimate config init                 # writes config.toml, keeps an existing one
+```
+
+It is `$XDG_CONFIG_HOME/cimate/config.toml`, `~/.config/cimate/config.toml` by default. Edits apply the next time a wallpaper is drawn. Every line may be left out; a misspelled name or a value outside its range is an error that names the line, and the wallpaper stays as it was.
+
+Three settings can also be changed from the shell, which changes that one value in `config.toml` and redraws the last image right away in every open Kitty:
 
 ```
 cimate config                      # show the current values
@@ -15,15 +19,64 @@ cimate config size 2560x1440
 cimate config fps 5
 ```
 
-A change redraws the last converted image right away. A value outside the allowed range is rejected and the old value stays.
+| Name | Allowed values | Default | What it does |
+|:--|:--|:--|:--|
+| `theme` | `"default"`, `"airy"`, `"chunky"`, `"mono"` | `"default"` | The look to start from, see [Themes](#themes) |
+| **`[wallpaper]`** | | | |
+| `size` | `"WIDTHxHEIGHT"`, from `640x360` to `7680x4320` | `"1920x1080"` | Size of the wallpaper in pixels. Use the resolution of the screen |
+| `fps` | `1` to `30` | `10` | Frames per second of a [moving wallpaper](#moving-wallpapers). Fewer cost less processor time |
+| **`[ascii]`** | | | |
+| `charset` | `"minimal"`, `"standard"`, `"detailed"`, `"blocks"` | `"standard"` | Which characters are used. `minimal` has five, `blocks` only the densest, `detailed` uses all of them in even areas too |
+| `custom_chars` | printable ASCII characters | not set | Your own characters from dark to bright, used instead of `charset` |
+| `pixel_size` | `1` and up | `1` | Size of the characters. `1` is 4x8 wallpaper pixels, `2` is 8x16 |
+| `spacing` | `0` and up | `0` | Empty wallpaper pixels between the characters |
+| `invert` | `true`, `false` | `false` | Dense characters for dark areas and thin ones for bright areas |
+| **`[color]`** | | | |
+| `mode` | `"original"`, `"grayscale"`, `"mono"` | `"original"` | `mono` draws everything in `tint` |
+| `tint` | `"#RRGGBB"` | `"#FFFFFF"` | The color of `mono` |
+| `background` | `"terminal"`, `"#RRGGBB"` | `"#000000"` | `terminal` lets the background color of Kitty show |
+| `brightness` | `0` to `100` | `15` | `0` is black, `100` is as bright as the image |
+| `contrast` | above `0.0` | `1.0` | Above `1.0` is stronger, below is softer |
+| `dark_cutoff` | `0` to `100` | `0` | Areas darker than this percentage stay empty |
+| **`[layout]`** | | | |
+| `fit` | `"cover"`, `"contain"` | `"cover"` | `cover` fills the wallpaper and crops the edges, `contain` shows the whole image |
+| `padding` | `0` and up | `0` | Empty characters around the image |
+| **`[animation]`** | | | |
+| `speed` | `0.1` to `10.0` | `1.0` | Playback speed of videos and animations |
 
-The settings and the path of the last converted image are stored in `$XDG_CONFIG_HOME/cimate/config`, `~/.config/cimate/config` by default.
+However large `pixel_size`, `spacing` and `padding` are, at least one character is drawn.
+
+## Themes
+
+The themes are built in and chosen in `config.toml`:
+
+```toml
+theme = "airy"
+
+[ascii]
+spacing = 5
+```
+
+| Theme | Differs from the defaults above in |
+|:--|:--|
+| `default` | nothing |
+| `airy` | `spacing = 3`, `dark_cutoff = 5` |
+| `chunky` | `pixel_size = 3` |
+| `mono` | `charset = "detailed"`, `mode = "mono"`, `tint = "#33FF99"`, `contrast = 1.2` |
+
+A value written in `config.toml` replaces the one of the theme, so the example is `airy` with a spacing of 5. In the file from `cimate config init` those values are commented out; remove the `# ` before a line to use it.
+
+A `config.toml` in the folder of the `cimate` program is used instead of the one in `~/.config/cimate`.
+
+## Other files
+
+The path of the last image is in `$XDG_DATA_HOME/cimate/state`, `~/.local/share/cimate/state` by default. Settings of version 0.2.0 in `~/.config/cimate/config` are moved to `config.toml` once, and the old file becomes `config.bak`.
 
 ## How the wallpaper meets the window
 
-The wallpaper always covers the whole window. Kitty scales it and crops the edges around the center, following the window while it is resized. The image is first cropped the same way to the shape of `size`.
+The wallpaper always covers the whole window. Kitty scales it and crops the edges around the center, following the window while it is resized. The image is first cropped the same way to the shape of `size`, or shown whole with `fit = "contain"`.
 
-Every glyph is 4x8 pixels of the wallpaper, so `1920x1080` holds 480 x 135 glyphs. Kitty scales the glyphs together with the picture.
+With the default `pixel_size` and `spacing` a glyph is 4x8 pixels of the wallpaper, so `1920x1080` holds 480 x 135 glyphs. Kitty scales the glyphs together with the picture.
 
 A larger `size` takes longer to draw and makes a larger file.
 
@@ -31,7 +84,7 @@ A larger `size` takes longer to draw and makes a larger file.
 
 A video, animated GIF or animated WebP is drawn frame by frame by one background process:
 
-- It shows at most `fps` frames per second, at `size` but no larger than `1280x720`. `brightness` applies as usual.
+- It shows at most `fps` frames per second, at `size` but no larger than `1280x720`. The other settings apply as usual.
 - It moves in every open Kitty, also in one opened later or started separately. A Kitty that was started before the first `cimate init` has to be restarted.
 - While no Kitty is open the process sleeps: it draws nothing and uses no processor time. It continues when a Kitty is opened.
 - It ends when `cimate convert` is given another file, and with the computer. After a restart a new Kitty shows the first frame until `cimate convert` is run again.
@@ -45,7 +98,7 @@ What it costs is in [benchmark.md](benchmark.md#moving-wallpapers).
 
 ## Not configurable
 
-Glyph size and font, the background color and the position of the image.
+The font and the position of the image.
 
 ## What `cimate init` changes in Kitty
 

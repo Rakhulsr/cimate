@@ -30,6 +30,9 @@ fn run(command: Command) -> anyhow::Result<()> {
             }
         }
         Command::Config {
+            setting: Some(Setting::Init),
+        } => writeln!(io::stdout(), "{}", commands::export_config()?.display())?,
+        Command::Config {
             setting: Some(Setting::Brightness { percent }),
         } => commands::set_brightness(percent)?,
         Command::Config {

@@ -5,9 +5,13 @@ use std::num::NonZeroU16;
 
 use image::{GenericImageView, Rgba};
 
+use crate::theme::{Charset, ColorMode, Fit, Theme};
+
 pub type Rgb = [u8; 3];
 
 const RAMP: [char; 10] = [' ', '.', '-', ':', '+', '=', '*', '#', '%', '@'];
+const FEW: [char; 5] = [' ', '.', ':', '*', '@'];
+const HEAVY: [char; 4] = [' ', '#', '%', '@'];
 pub const SAMPLE_COLUMNS: u32 = 2;
 pub const SAMPLE_ROWS: u32 = 4;
 const SAMPLES: usize = (SAMPLE_COLUMNS * SAMPLE_ROWS) as usize;
@@ -15,7 +19,29 @@ const FLAT_SPREAD: f32 = 0.12;
 const DISPLAY_GAMMA: f32 = 2.2;
 // Below 1 because glyphs never fill their cell, which darkens mid tones.
 const SHADE_GAMMA: f32 = 0.6;
-const CELL_ASPECT: f64 = font::CELL_WIDTH as f64 / font::CELL_HEIGHT as f64;
+
+pub struct Pitch {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Pitch {
+    pub fn of(theme: &Theme) -> Self {
+        let side = |pixels: u32| {
+            pixels
+                .saturating_mul(theme.ascii.pixel_size.get())
+                .saturating_add(theme.ascii.spacing.get())
+        };
+        Self {
+            width: side(font::CELL_WIDTH),
+            height: side(font::CELL_HEIGHT),
+        }
+    }
+
+    pub fn aspect(&self) -> f64 {
+        f64::from(self.width) / f64::from(self.height)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cell {
@@ -41,13 +67,18 @@ pub struct AsciiGrid {
 }
 
 impl AsciiGrid {
-    pub fn fill<I>(image: &I, columns: NonZeroU16, rows: NonZeroU16) -> Self
+    pub fn fill<I>(image: &I, columns: NonZeroU16, rows: NonZeroU16, theme: &Theme) -> Self
     where
         I: GenericImageView<Pixel = Rgba<u8>>,
     {
         let (columns, rows) = (columns.get(), rows.get());
-        let grid_aspect = f64::from(columns) / f64::from(rows) * CELL_ASPECT;
-        let (width, height) = crop_size(image.dimensions(), grid_aspect);
+        let (width, height) = match theme.layout.fit {
+            Fit::Cover => {
+                let grid_aspect = f64::from(columns) / f64::from(rows) * Pitch::of(theme).aspect();
+                crop_size(image.dimensions(), grid_aspect)
+            }
+            Fit::Contain => image.dimensions(),
+        };
         let left = (image.width() - width) / 2;
         let top = (image.height() - height) / 2;
         let samples = sampler::resize(
@@ -55,7 +86,7 @@ impl AsciiGrid {
             u32::from(columns) * SAMPLE_COLUMNS,
             u32::from(rows) * SAMPLE_ROWS,
         );
-        let glyphs = Glyphs::new();
+        let artist = Artist::new(theme);
         let cells = (0..u32::from(rows))
             .flat_map(|row| (0..u32::from(columns)).map(move |column| (column, row)))
             .map(|(column, row)| {
@@ -65,7 +96,7 @@ impl AsciiGrid {
                     let y = row * SAMPLE_ROWS + index / SAMPLE_COLUMNS;
                     samples.get_pixel(x, y).0
                 });
-                glyphs.cell(&block)
+                artist.cell(&block)
             })
             .collect();
         Self {
@@ -88,6 +119,7 @@ impl AsciiGrid {
     }
 }
 
+#[derive(Clone)]
 struct Glyph {
     character: char,
     shape: [f32; SAMPLES],
@@ -139,38 +171,108 @@ impl Glyphs {
         &self.0[character as usize - ' ' as usize]
     }
 
-    fn cell(&self, samples: &[Rgb; SAMPLES]) -> Cell {
-        let shades = samples.map(|color| peak(color).powf(SHADE_GAMMA));
-        let light = shades.map(|value| value.powf(DISPLAY_GAMMA));
-        let density = mean(shades);
-        let spread =
-            shades.into_iter().fold(0.0, f32::max) - shades.into_iter().fold(1.0, f32::min);
+    fn select(&self, characters: &[char]) -> Vec<Glyph> {
+        characters
+            .iter()
+            .map(|&character| self.get(character).clone())
+            .collect()
+    }
+}
 
-        let glyph = if spread <= FLAT_SPREAD {
-            self.closest_shade(density)
-        } else {
-            self.closest_shape(&light, density)
+enum Palette {
+    ByShape {
+        shades: Vec<Glyph>,
+        shapes: Vec<Glyph>,
+    },
+    ByOrder(Vec<char>),
+}
+
+impl Palette {
+    fn new(theme: &Theme) -> Self {
+        if let Some(characters) = &theme.ascii.custom_chars {
+            return Self::ByOrder(characters.iter().collect());
+        }
+        let glyphs = Glyphs::new();
+        let (shades, shapes) = match theme.ascii.charset {
+            Charset::Minimal => (glyphs.select(&FEW), glyphs.select(&FEW)),
+            Charset::Standard => (glyphs.select(&RAMP), glyphs.0),
+            Charset::Detailed => (glyphs.0.clone(), glyphs.0),
+            Charset::Blocks => (glyphs.select(&HEAVY), glyphs.select(&HEAVY)),
         };
-        Cell {
-            glyph: glyph.character,
-            color: average(samples),
+        Self::ByShape { shades, shapes }
+    }
+
+    fn choose(&self, lightness: [f32; SAMPLES]) -> char {
+        let shades = lightness.map(|value| value.powf(SHADE_GAMMA));
+        let density = mean(shades);
+        match self {
+            Self::ByOrder(characters) => {
+                let last = characters.len().saturating_sub(1);
+                let index = (density * last as f32).round() as usize;
+                characters.get(index.min(last)).copied().unwrap_or(' ')
+            }
+            Self::ByShape {
+                shades: flat,
+                shapes,
+            } => {
+                let spread =
+                    shades.into_iter().fold(0.0, f32::max) - shades.into_iter().fold(1.0, f32::min);
+                if spread <= FLAT_SPREAD {
+                    closest(flat, |glyph| (glyph.density - density).abs())
+                } else {
+                    let light = shades.map(|value| value.powf(DISPLAY_GAMMA));
+                    closest(shapes, |glyph| glyph.mismatch(&light, density))
+                }
+            }
+        }
+    }
+}
+
+fn closest(glyphs: &[Glyph], distance: impl Fn(&Glyph) -> f32) -> char {
+    glyphs
+        .iter()
+        .map(|glyph| (distance(glyph), glyph.character))
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(' ', |(_, character)| character)
+}
+
+struct Artist<'a> {
+    theme: &'a Theme,
+    palette: Palette,
+}
+
+impl<'a> Artist<'a> {
+    fn new(theme: &'a Theme) -> Self {
+        Self {
+            theme,
+            palette: Palette::new(theme),
         }
     }
 
-    fn closest_shade(&self, density: f32) -> &Glyph {
-        let distance = |glyph: &Glyph| (glyph.density - density).abs();
-        RAMP.iter()
-            .map(|&character| self.get(character))
-            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
-            .unwrap_or(&self.0[0])
-    }
-
-    fn closest_shape(&self, light: &[f32; SAMPLES], density: f32) -> &Glyph {
-        self.0
-            .iter()
-            .map(|glyph| (glyph.mismatch(light, density), glyph))
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or(&self.0[0], |(_, glyph)| glyph)
+    fn cell(&self, samples: &[Rgb; SAMPLES]) -> Cell {
+        let coloring = &self.theme.color;
+        let samples = samples.map(|color| coloring.contrast.apply(color));
+        let lightness = samples.map(peak);
+        if mean(lightness) < coloring.dark_cutoff.share() {
+            return Cell {
+                glyph: ' ',
+                color: [0; 3],
+            };
+        }
+        let lightness = if self.theme.ascii.invert {
+            lightness.map(|value| 1.0 - value)
+        } else {
+            lightness
+        };
+        let color = average(&samples);
+        Cell {
+            glyph: self.palette.choose(lightness),
+            color: match coloring.mode {
+                ColorMode::Original => color,
+                ColorMode::Grayscale => [luma(color); 3],
+                ColorMode::Mono => coloring.tint.color(),
+            },
+        }
     }
 }
 
@@ -210,6 +312,11 @@ fn average(samples: &[Rgb; SAMPLES]) -> Rgb {
     })
 }
 
+fn luma([red, green, blue]: Rgb) -> u8 {
+    let sum = 299 * u32::from(red) + 587 * u32::from(green) + 114 * u32::from(blue);
+    ((sum + 500) / 1000) as u8
+}
+
 fn peak(color: Rgb) -> f32 {
     f32::from(color.into_iter().max().unwrap_or(0)) / 255.0
 }
@@ -225,7 +332,25 @@ mod tests {
             image,
             NonZeroU16::new(columns).unwrap(),
             NonZeroU16::new(rows).unwrap(),
+            &Theme::default(),
         )
+    }
+
+    fn themed(image: &RgbaImage, theme: &str) -> AsciiGrid {
+        AsciiGrid::fill(
+            image,
+            NonZeroU16::new(20).unwrap(),
+            NonZeroU16::new(10).unwrap(),
+            &toml_edit::de::from_str(theme).unwrap(),
+        )
+    }
+
+    fn colorful() -> RgbaImage {
+        RgbaImage::from_fn(80, 80, |x, y| Rgba([x as u8 * 3, y as u8 * 3, 90, 255]))
+    }
+
+    fn glyphs(grid: &AsciiGrid) -> String {
+        grid.lines().flatten().map(|cell| cell.glyph()).collect()
     }
 
     fn gray(value: u8) -> Rgba<u8> {
@@ -246,7 +371,7 @@ mod tests {
         let (columns, rows) = (NonZeroU16::new(160).unwrap(), NonZeroU16::new(125).unwrap());
         for (width, height) in [(1, 1), (160, 90), (90, 160), (4000, 10), (10, 4000)] {
             let image = RgbaImage::from_pixel(width, height, Rgba([255; 4]));
-            let grid = AsciiGrid::fill(&image, columns, rows);
+            let grid = AsciiGrid::fill(&image, columns, rows, &Theme::default());
             assert_eq!((grid.columns(), grid.rows()), (160, 125));
             assert!(grid.lines().flatten().all(|cell| cell.glyph() == '@'));
         }
@@ -369,5 +494,71 @@ mod tests {
             .sum();
         let full = 255 * font::CELL_WIDTH * font::CELL_HEIGHT;
         assert!(ink * 5 >= full * 3, "{ink} of {full}");
+    }
+
+    #[test]
+    fn a_charset_limits_the_glyphs_to_printable_ascii() {
+        for (charset, allowed) in [
+            ("minimal", " .:*@"),
+            ("blocks", " #%@"),
+            ("standard", ""),
+            ("detailed", ""),
+        ] {
+            let grid = themed(&colorful(), &format!("[ascii]\ncharset = \"{charset}\""));
+            let used = glyphs(&grid);
+            assert!(used.chars().all(|glyph| matches!(glyph, ' '..='~')));
+            assert!(
+                allowed.is_empty() || used.chars().all(|glyph| allowed.contains(glyph)),
+                "{charset}: {used}"
+            );
+        }
+    }
+
+    #[test]
+    fn own_characters_are_used_from_dark_to_bright() {
+        let theme = "[ascii]\ncustom_chars = \"abc\"";
+        for (value, glyph) in [(0, 'a'), (80, 'b'), (255, 'c')] {
+            let grid = themed(&RgbaImage::from_pixel(8, 8, gray(value)), theme);
+            assert!(glyphs(&grid).chars().all(|used| used == glyph), "{value}");
+        }
+        let grid = themed(&colorful(), "[ascii]\ncustom_chars = \"x\"");
+        assert!(glyphs(&grid).chars().all(|used| used == 'x'));
+    }
+
+    #[test]
+    fn inverting_swaps_blank_and_dense() {
+        for (value, glyph) in [(0, '@'), (255, ' ')] {
+            let image = RgbaImage::from_pixel(8, 8, gray(value));
+            let grid = themed(&image, "[ascii]\ninvert = true");
+            assert!(glyphs(&grid).chars().all(|used| used == glyph));
+        }
+    }
+
+    #[test]
+    fn areas_darker_than_the_cutoff_are_blank() {
+        let image = RgbaImage::from_pixel(8, 8, gray(100));
+        for (cutoff, is_blank) in [(0, false), (39, false), (40, true), (100, true)] {
+            for invert in [false, true] {
+                let theme = format!("[ascii]\ninvert = {invert}\n[color]\ndark_cutoff = {cutoff}");
+                let used = glyphs(&themed(&image, &theme));
+                assert_eq!(used.trim().is_empty(), is_blank, "{theme}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_color_mode_decides_the_color_of_every_cell() {
+        let gray = themed(&colorful(), "[color]\nmode = \"grayscale\"");
+        assert!(gray.lines().flatten().all(|cell| {
+            let [red, green, blue] = cell.color();
+            red == green && green == blue
+        }));
+        let mono = themed(&colorful(), "[color]\nmode = \"mono\"\ntint = \"#102030\"");
+        assert!(
+            mono.lines()
+                .flatten()
+                .all(|cell| cell.color() == [16, 32, 48])
+        );
+        assert_eq!(glyphs(&gray), glyphs(&mono));
     }
 }

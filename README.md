@@ -25,10 +25,15 @@ cimate init                      # once, then restart Kitty
 cimate convert <IMAGE_PATH>      # or a video
 cimate config brightness 30
 cimate config fps 5              # moving wallpapers, default 10
+cimate config init               # writes config.toml to edit
 cimate --version                 # include this in bug reports
 ```
 
-The image is drawn with ASCII glyphs into a PNG, one glyph and one color per cell, and Kitty stretches it over the window while keeping its proportions. It is saved to `~/.local/share/cimate/wallpaper.png` and shown in every window of the current Kitty.
+The image is drawn with ASCII glyphs into a PNG, one glyph and one color per cell, and Kitty stretches it over the window while keeping its proportions. It is saved to `~/.local/share/cimate/wallpaper.png` and shown in every open Kitty.
+
+### Themes
+
+Set `theme` in `~/.config/cimate/config.toml` to `default`, `airy` (room between the characters), `chunky` (large characters) or `mono` (one color), then run `cimate convert` again. Every part of a look can be changed in the same file. `cimate config init` writes it with a comment for every value.
 
 All settings, their allowed values and what `init` changes are described in [docs/config.md](docs/config.md).
 

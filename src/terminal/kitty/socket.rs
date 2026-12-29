@@ -13,15 +13,21 @@ const LARGEST_CHUNK: usize = 45_000;
 const START: &str = "\x1bP@kitty-cmd";
 const END: &str = "\x1b\\";
 
+#[derive(Clone, Copy)]
+pub enum Scope {
+    OpenWindows,
+    OpenAndNewWindows,
+}
+
 pub struct Request {
     message: Vec<u8>,
     replies: usize,
 }
 
 impl Request {
-    pub fn new(png: &[u8], number: u64) -> io::Result<Self> {
+    pub fn new(png: &[u8], number: u64, scope: Scope) -> io::Result<Self> {
         let mut message = Vec::new();
-        let replies = write_request(&mut message, png, number)?;
+        let replies = write_request(&mut message, png, number, scope)?;
         Ok(Self { message, replies })
     }
 }
@@ -177,14 +183,20 @@ fn is_accepted(reply: &str) -> bool {
     reply.replace(' ', "").contains("\"ok\":true")
 }
 
-fn write_request(message: &mut Vec<u8>, png: &[u8], number: u64) -> io::Result<usize> {
+fn write_request(
+    message: &mut Vec<u8>,
+    png: &[u8],
+    number: u64,
+    scope: Scope,
+) -> io::Result<usize> {
+    let configured = matches!(scope, Scope::OpenAndNewWindows);
     let mut chunks = 0;
     for chunk in png.chunks(LARGEST_CHUNK).chain([&[][..]]) {
         write!(
             message,
             "{START}{{\"cmd\":\"set-background-image\",\"version\":[0,27,0],\"stream\":true,\
              \"stream_id\":\"cimate-{}-{number}\",\"payload\":{{\"match\":null,\
-             \"configured\":false,\"layout\":\"cscaled\",\"all\":true,\"data\":\"",
+             \"configured\":{configured},\"layout\":\"cscaled\",\"all\":true,\"data\":\"",
             process::id()
         )?;
         write_base64(message, chunk);
@@ -237,7 +249,13 @@ mod tests {
     fn no_message_exceeds_what_kitty_accepts() {
         for size in [0, 1, LARGEST_CHUNK, LARGEST_CHUNK + 1, 1_000_000] {
             let mut message = Vec::new();
-            let chunks = write_request(&mut message, &vec![7; size], u64::MAX).unwrap();
+            let chunks = write_request(
+                &mut message,
+                &vec![7; size],
+                u64::MAX,
+                Scope::OpenAndNewWindows,
+            )
+            .unwrap();
             let text = String::from_utf8(message).unwrap();
             let parts: Vec<&str> = text.split_terminator(END).collect();
             assert_eq!(parts.len(), chunks);

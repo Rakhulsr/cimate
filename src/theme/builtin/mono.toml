@@ -1,0 +1,7 @@
+[ascii]
+charset = "detailed"
+
+[color]
+mode = "mono"
+tint = "#33FF99"
+contrast = 1.2

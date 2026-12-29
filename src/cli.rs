@@ -32,6 +32,8 @@ pub enum Command {
 
 #[derive(Subcommand)]
 pub enum Setting {
+    #[command(about = "Write config.toml to edit, keeping an existing one")]
+    Init,
     #[command(about = "From 0 (black) to 100 (as bright as the image), default 15")]
     Brightness { percent: Brightness },
     #[command(about = "WIDTHxHEIGHT from 640x360 to 7680x4320, default 1920x1080")]

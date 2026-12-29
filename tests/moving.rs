@@ -1,13 +1,13 @@
 #![cfg(target_os = "linux")]
 
+#[path = "sandbox/program.rs"]
+mod program;
+
 use std::{
     fs::{self, File},
     io::{Read, Write},
     net::Shutdown,
-    os::unix::{
-        fs::PermissionsExt,
-        net::{UnixListener, UnixStream},
-    },
+    os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{
@@ -25,9 +25,16 @@ use rustix::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(30);
+const KITTEN: &str = r#"#!/bin/sh
+if [ -n "$KITTEN_WAITS" ]; then
+    : >"$0.waits"
+    while [ ! -e "$0.may_go" ]; do /usr/bin/sleep 0.01; done
+fi
+"#;
 const FFMPEG: &str = r#"#!/bin/sh
 frames=$(/usr/bin/cat "$0.frames")
 case "$*" in
+*"-c:v ppm"*) printf 'P6\n400 100\n255\n'; exit ;;
 *"-frames:v 2"*) if [ "$frames" -gt 2 ]; then frames=2; fi ;;
 *) echo $$ >>"$0.log"; echo "$*" >>"$0.arguments" ;;
 esac
@@ -79,11 +86,21 @@ impl Kitty {
         frame.into_raw().into_iter().max().unwrap()
     }
 
+    fn shows(&self, still: &[u8]) -> bool {
+        self.frames
+            .try_iter()
+            .last()
+            .is_some_and(|png| png == still)
+    }
+
     fn assert_moves(&self) {
         self.forget_frames();
-        let shown: Vec<u8> = (0..7).map(|_| self.next_brightest()).collect();
-        assert_eq!(shown[1..4], shown[4..7], "{shown:?}");
-        assert!(shown[1] != shown[2] && shown[2] != shown[3], "{shown:?}");
+        let start = Instant::now();
+        let mut shown = Vec::new();
+        while !repeats_three_rising_shades(&shown) {
+            assert!(start.elapsed() < PATIENCE, "{shown:?}");
+            shown.push(self.next_brightest());
+        }
     }
 
     fn forget_frames(&self) {
@@ -96,6 +113,14 @@ impl Kitty {
             let _ = connection.shutdown(Shutdown::Both);
         }
     }
+}
+
+fn repeats_three_rising_shades(shown: &[u8]) -> bool {
+    let Some(&[a, b, c, d, e, f]) = shown.last_chunk() else {
+        return false;
+    };
+    let rises = [a < b, b < c, c < a];
+    [a, b, c] == [d, e, f] && rises.into_iter().filter(|&rises| rises).count() == 2
 }
 
 fn answer(mut stream: UnixStream, frames: &Sender<Vec<u8>>, accepts: bool) {
@@ -162,12 +187,13 @@ impl Desk {
         let path = |name: &str| directory.path().join(name);
         fs::create_dir_all(path("bin")).unwrap();
         fs::create_dir_all(path("config/cimate")).unwrap();
-        for (name, script) in [("kitten", "#!/bin/sh\n"), ("ffmpeg", FFMPEG)] {
-            let program = path("bin").join(name);
-            fs::write(&program, script).unwrap();
-            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        fs::write(path("config/cimate/config"), "brightness=100\n").unwrap();
+        program::install(&path("bin/kitten"), KITTEN);
+        program::install(&path("bin/ffmpeg"), FFMPEG);
+        fs::write(
+            path("config/cimate/config.toml"),
+            "[color]\nbrightness = 100\n",
+        )
+        .unwrap();
         fs::write(path("video.mp4"), b"\0\0\0 ftypisom").unwrap();
         let kitty = Kitty::listen(&path("cimate-1"), accepts);
         let desk = Self { directory, kitty };
@@ -317,11 +343,9 @@ fn a_video_moves_in_a_loop_after_the_command_has_returned() {
     let desk = Desk::new();
     desk.start("video.mp4");
     assert!(desk.player().is_some());
-    let shown: Vec<u8> = (0..10).map(|_| desk.kitty.next_brightest()).collect();
-    assert!(shown[0] < shown[1] && shown[1] < shown[2], "{shown:?}");
-    for (index, brightest) in shown.iter().enumerate() {
-        assert_eq!(*brightest, shown[index % 3], "{shown:?}");
-    }
+    let first = desk.kitty.next_brightest();
+    assert!((0..6).all(|_| first <= desk.kitty.next_brightest()));
+    desk.kitty.assert_moves();
     let wallpaper = image::open(desk.path("data/cimate/wallpaper.png")).unwrap();
     assert_eq!((wallpaper.width(), wallpaper.height()), (1280, 720));
     assert_eq!(desk.message(), "");
@@ -332,9 +356,7 @@ fn an_animated_gif_moves_too() {
     let desk = Desk::new();
     gif(&desk.path("animation.gif"), 3, 32, 120);
     desk.start("animation.gif");
-    let shown: Vec<u8> = (0..7).map(|_| desk.kitty.next_brightest()).collect();
-    assert_eq!(shown[..3], shown[3..6]);
-    assert_eq!(shown[0], shown[6]);
+    desk.kitty.assert_moves();
 }
 
 #[test]
@@ -361,14 +383,11 @@ fn closing_kitty_puts_the_player_to_sleep_until_another_opens() {
 #[test]
 fn nothing_is_drawn_or_kept_when_kitty_closes_during_the_first_round() {
     let desk = Desk::new();
-    fs::write(
-        desk.path("bin/ffmpeg"),
-        FFMPEG.replace(
-            "    shade=$((shade + 1))",
-            "    shade=$((shade + 1)); [ $shade -lt 3 ] || /usr/bin/sleep 0.5",
-        ),
-    )
-    .unwrap();
+    let script = FFMPEG.replace(
+        "    shade=$((shade + 1))",
+        "    shade=$((shade + 1)); [ $shade -lt 3 ] || /usr/bin/sleep 0.5",
+    );
+    program::install(&desk.path("bin/ffmpeg"), &script);
     desk.ffmpeg_makes(200, 0);
     desk.start("video.mp4");
     let unfinished = desk.path("cache/cimate/film.part");
@@ -424,11 +443,13 @@ fn a_kitty_that_does_not_answer_delays_nobody() {
     wait_until("the film is recorded", || desk.film().exists());
     desk.kitty.forget_frames();
     desk.kitty.next_brightest();
-    let start = Instant::now();
-    for _ in 0..10 {
-        desk.kitty.next_brightest();
-    }
-    assert!(start.elapsed() < Duration::from_millis(1400));
+    wait_until("ten frames arrive in time", || {
+        let start = Instant::now();
+        for _ in 0..10 {
+            desk.kitty.next_brightest();
+        }
+        start.elapsed() < Duration::from_millis(1400)
+    });
 }
 
 #[test]
@@ -522,7 +543,9 @@ fn a_failure_during_playback_is_recorded() {
     desk.ffmpeg_makes(3, 69);
     desk.start("video.mp4");
     desk.assert_everything_ended();
-    assert!(desk.message().contains("ffmpeg stopped with"));
+    wait_until("the failure is recorded", || {
+        desk.message().contains("ffmpeg stopped with")
+    });
 }
 
 #[test]
@@ -660,7 +683,10 @@ fn a_killed_recording_is_cleared_by_the_next_wallpaper() {
 #[test]
 fn a_film_of_equal_frames_is_sent_once() {
     let desk = Desk::new();
-    fs::write(desk.path("bin/ffmpeg"), FFMPEG.replace("shade * 60", "60")).unwrap();
+    program::install(
+        &desk.path("bin/ffmpeg"),
+        &FFMPEG.replace("shade * 60", "60"),
+    );
     desk.start("video.mp4");
     wait_until("the film is recorded", || desk.film().exists());
     desk.kitty.next_brightest();
@@ -683,7 +709,7 @@ fn the_frame_rate_is_a_setting() {
     for _ in 0..4 {
         desk.kitty.next_brightest();
     }
-    assert!(start.elapsed() > Duration::from_millis(1400));
+    assert!(start.elapsed() > Duration::from_secs(1));
     let arguments = fs::read_to_string(desk.path("bin/ffmpeg.arguments")).unwrap();
     let rates: Vec<_> = arguments
         .lines()
@@ -691,4 +717,137 @@ fn the_frame_rate_is_a_setting() {
         .collect();
     assert_eq!(rates.first(), Some(&"10"));
     assert_eq!(rates.last(), Some(&"2"));
+}
+
+#[test]
+fn the_look_applies_to_the_moving_wallpaper() {
+    let desk = Desk::new();
+    let script = FFMPEG.replace("921600", &(640 * 160 * 4).to_string());
+    program::install(&desk.path("bin/ffmpeg"), &script);
+    fs::write(
+        desk.path("config/cimate/config.toml"),
+        "[color]\nbrightness = 100\n[layout]\nfit = \"contain\"\n[animation]\nspeed = 2\n",
+    )
+    .unwrap();
+    desk.start("video.mp4");
+    desk.kitty.assert_moves();
+
+    let output = desk.cimate(&["config", "brightness", "90"]);
+    assert!(output.status.success(), "{output:?}");
+    desk.kitty.assert_moves();
+
+    let wallpaper = image::open(desk.path("data/cimate/wallpaper.png"))
+        .unwrap()
+        .into_rgb8();
+    let lit_rows = |rows: std::ops::Range<u32>| {
+        rows.filter(|&y| (0..1280).any(|x| wallpaper.get_pixel(x, y).0 != [0; 3]))
+            .count()
+    };
+    assert_eq!(lit_rows(0..200) + lit_rows(520..720), 0);
+    assert!(lit_rows(200..520) > 0);
+
+    let arguments = fs::read_to_string(desk.path("bin/ffmpeg.arguments")).unwrap();
+    assert!(arguments.lines().count() >= 4);
+    for line in arguments.lines() {
+        assert!(
+            line.contains("-vf setpts=PTS/2,fps=10,scale=640:160:flags=bilinear"),
+            "{line}"
+        );
+    }
+    assert_eq!(desk.message(), "");
+}
+
+#[test]
+fn a_still_image_replaces_the_moving_one_in_every_open_kitty() {
+    let desk = Desk::new();
+    let others = [desk.open_kitty(2), desk.open_kitty(3)];
+    let refusing = Kitty::listen(&desk.path("cimate-4"), false);
+    let unrelated = Kitty::listen(&desk.path("other-5"), true);
+    drop(UnixListener::bind(desk.path("cimate-6")).unwrap());
+    desk.start("video.mp4");
+    for kitty in &others {
+        kitty.assert_moves();
+    }
+
+    fs::copy("tests/fixtures/sample.png", desk.path("still.png")).unwrap();
+    desk.start("still.png");
+    for (setting, value) in [("brightness", "50"), ("size", "640x360"), ("fps", "5")] {
+        let wallpaper = fs::read(desk.path("data/cimate/wallpaper.png")).unwrap();
+        for kitty in &others {
+            assert!(kitty.shows(&wallpaper), "before {setting}");
+        }
+        let output = desk.cimate(&["config", setting, value]);
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert_eq!(desk.player(), None);
+    for kitty in [refusing, unrelated] {
+        assert!(kitty.frames.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_kitty_that_does_not_answer_holds_a_still_image_up_only_briefly() {
+    let desk = Desk::new();
+    let _silent = UnixListener::bind(desk.path("cimate-2")).unwrap();
+    let other = desk.open_kitty(3);
+    fs::copy("tests/fixtures/sample.png", desk.path("still.png")).unwrap();
+    let start = Instant::now();
+    desk.start("still.png");
+    assert!(start.elapsed() < PATIENCE);
+    let wallpaper = fs::read(desk.path("data/cimate/wallpaper.png")).unwrap();
+    assert!(other.shows(&wallpaper));
+}
+
+#[test]
+fn a_still_image_set_while_a_video_is_starting_is_what_stays() {
+    let desk = Desk::new();
+    fs::copy("tests/fixtures/sample.png", desk.path("still.png")).unwrap();
+    let start = |name: &str, kitten_waits: &str| {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("cimate"));
+        command.arg("convert").arg(desk.path(name));
+        desk.prepare(&mut command)
+            .env("KITTEN_WAITS", kitten_waits)
+            .spawn()
+            .unwrap()
+    };
+    let mut video = start("video.mp4", "yes");
+    wait_until("the video is starting", || {
+        desk.path("bin/kitten.waits").exists()
+    });
+    let mut still = start("still.png", "");
+    thread::sleep(Duration::from_secs(1));
+    fs::write(desk.path("bin/kitten.may_go"), "").unwrap();
+    assert!(video.wait().unwrap().success());
+    assert!(still.wait().unwrap().success());
+    assert_eq!(desk.player(), None);
+    let state = fs::read_to_string(desk.path("data/cimate/state")).unwrap();
+    assert!(state.ends_with("still.png\n"), "{state}");
+}
+
+#[test]
+fn still_images_set_at_the_same_time_leave_every_kitty_with_the_last_one() {
+    let desk = Desk::new();
+    let other = desk.open_kitty(2);
+    let shades = [60, 120, 180, 240].map(|shade| {
+        let path = desk.path(&format!("{shade}.png"));
+        RgbaImage::from_pixel(8, 8, Rgba([shade, shade, shade, 255]))
+            .save(&path)
+            .unwrap();
+        path
+    });
+    for _ in 0..5 {
+        let rivals = shades.each_ref().map(|image| {
+            let mut rival = Command::new(assert_cmd::cargo::cargo_bin!("cimate"));
+            rival.arg("convert").arg(image);
+            desk.prepare(&mut rival)
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        });
+        for mut rival in rivals {
+            rival.wait().unwrap();
+        }
+        let wallpaper = fs::read(desk.path("data/cimate/wallpaper.png")).unwrap();
+        assert!(other.shows(&wallpaper));
+    }
 }

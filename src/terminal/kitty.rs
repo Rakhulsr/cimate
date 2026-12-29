@@ -9,6 +9,7 @@ use std::{
 };
 
 use crate::{Error, Result, config::base_directory};
+use kitties::Kitties;
 
 const OWN_FILE: &str = "cimate.conf";
 
@@ -28,6 +29,15 @@ pub fn init(directory: &Path, wallpaper: &Path) -> Result<()> {
         fs::write(&own, settings).map_err(|source| Error::access(&own, source))?;
     }
     include_own_file(directory)
+}
+
+pub fn share_background(image: &Path) -> Result<()> {
+    let mut others = Kitties::others()?;
+    if others.is_empty() {
+        return Ok(());
+    }
+    let png = fs::read(image).map_err(|source| Error::access(image, source))?;
+    others.show_and_keep(&png)
 }
 
 pub fn set_background(image: &Path) -> Result<()> {

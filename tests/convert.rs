@@ -1,88 +1,21 @@
+mod sandbox;
+
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, SystemTime},
 };
 
 use assert_cmd::{Command, cargo::cargo_bin_cmd};
 use predicates::prelude::*;
 
+use sandbox::Sandbox;
+
 const STILL: &str = "tests/fixtures/sample.png";
 const ANIMATED: &str = "tests/fixtures/sample.gif";
 
-struct Sandbox {
-    directory: tempfile::TempDir,
-}
-
-impl Sandbox {
-    fn new() -> Self {
-        Self {
-            directory: tempfile::tempdir().unwrap(),
-        }
-    }
-
-    fn with_kitten(exit_code: u8) -> Self {
-        let sandbox = Self::new();
-        let kitten = sandbox.path("kitten");
-        let script =
-            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$KITTEN_LOG\"\nexit {exit_code}\n");
-        fs::write(&kitten, script).unwrap();
-        fs::set_permissions(&kitten, fs::Permissions::from_mode(0o755)).unwrap();
-        sandbox
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.directory.path().join(name)
-    }
-
-    fn kitty(&self, name: &str) -> PathBuf {
-        self.path("config/kitty").join(name)
-    }
-
-    fn settings(&self) -> PathBuf {
-        self.path("config/cimate/config")
-    }
-
-    fn cimate(&self, arguments: &[&str]) -> Command {
-        let mut command = cargo_bin_cmd!("cimate");
-        self.isolate(command.args(arguments));
-        command
-    }
-
-    fn isolate<'a>(&self, command: &'a mut Command) -> &'a mut Command {
-        command
-            .env("XDG_DATA_HOME", self.path("data"))
-            .env("XDG_CONFIG_HOME", self.path("config"))
-            .env("XDG_CACHE_HOME", self.path("cache"))
-            .env("HOME", self.path("home"))
-            .env_remove("KITTY_CONFIG_DIRECTORY")
-            .env_remove("KITTY_LISTEN_ON")
-            .env("PATH", self.directory.path())
-            .env("KITTEN_LOG", self.path("kitten.log"))
-    }
-
-    fn convert(&self, image: impl AsRef<Path>) -> Command {
-        let mut command = self.cimate(&["convert"]);
-        command.arg(image.as_ref());
-        command
-    }
-
-    fn wallpaper(&self) -> PathBuf {
-        self.path("data/cimate/wallpaper.png")
-    }
-
-    fn picture(&self) -> image::RgbImage {
-        image::open(self.wallpaper()).unwrap().into_rgb8()
-    }
-
-    fn kitten_arguments(&self) -> Vec<String> {
-        fs::read_to_string(self.path("kitten.log"))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    }
+fn kitty(sandbox: &Sandbox, name: &str) -> PathBuf {
+    sandbox.path("config/kitty").join(name)
 }
 
 #[test]
@@ -96,6 +29,8 @@ fn convert_takes_nothing_but_an_image_path() {
         &["--effect", "wave"],
         &["--preset", "4k"],
         &["--fps", "30"],
+        &["--theme", "airy"],
+        &["-t", "airy"],
         &[STILL],
     ] {
         cargo_bin_cmd!("cimate")
@@ -166,7 +101,7 @@ fn a_moving_wallpaper_without_a_way_to_reach_kitty_changes_nothing() {
         .stdout(predicate::str::is_empty())
         .stderr(predicate::str::contains("cimate init"));
     assert!(!sandbox.wallpaper().exists());
-    assert!(!sandbox.settings().exists());
+    assert!(!sandbox.state().exists());
     assert!(sandbox.kitten_arguments().is_empty());
 }
 
@@ -181,7 +116,7 @@ fn a_video_without_ffmpeg_changes_nothing() {
         .code(1)
         .stderr(predicate::str::contains("cannot run ffmpeg"));
     assert!(!sandbox.wallpaper().exists());
-    assert!(!sandbox.settings().exists());
+    assert!(!sandbox.state().exists());
 }
 
 #[test]
@@ -192,6 +127,7 @@ fn a_closed_output_is_an_error_and_not_a_panic() {
     let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("cimate"))
         .arg("config")
         .env("XDG_CONFIG_HOME", sandbox.path("config"))
+        .env("XDG_DATA_HOME", sandbox.path("data"))
         .stdout(writer)
         .stderr(std::process::Stdio::piped())
         .output()
@@ -223,10 +159,10 @@ fn a_missing_kitten_keeps_the_wallpaper() {
 }
 
 #[test]
-fn bad_images_leave_the_wallpaper_and_settings_alone() {
+fn bad_images_leave_the_wallpaper_and_the_last_image_alone() {
     let sandbox = Sandbox::with_kitten(0);
     sandbox.convert(STILL).assert().success();
-    let settings = fs::read(sandbox.settings()).unwrap();
+    let state = fs::read(sandbox.state()).unwrap();
     let wallpaper = fs::read(sandbox.wallpaper()).unwrap();
     fs::remove_file(sandbox.path("kitten.log")).unwrap();
     fs::write(sandbox.path("corrupt.png"), b"not an image").unwrap();
@@ -244,7 +180,7 @@ fn bad_images_leave_the_wallpaper_and_settings_alone() {
             .code(1)
             .stderr(predicate::str::contains(message));
     }
-    assert_eq!(fs::read(sandbox.settings()).unwrap(), settings);
+    assert_eq!(fs::read(sandbox.state()).unwrap(), state);
     assert_eq!(fs::read(sandbox.wallpaper()).unwrap(), wallpaper);
     assert!(sandbox.kitten_arguments().is_empty());
 }
@@ -336,36 +272,55 @@ fn values_outside_the_documented_range_change_nothing() {
 }
 
 #[test]
-fn a_damaged_settings_file_is_reported() {
-    let sandbox = Sandbox::new();
+fn a_damaged_settings_file_changes_nothing() {
+    let sandbox = Sandbox::with_kitten(0);
+    sandbox.convert(STILL).assert().success();
+    let wallpaper = fs::read(sandbox.wallpaper()).unwrap();
     fs::create_dir_all(sandbox.path("config/cimate")).unwrap();
-    fs::write(sandbox.settings(), "brightness=900\n").unwrap();
-    sandbox
-        .cimate(&["config"])
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains("invalid setting"));
+    for (text, hint) in [
+        ("[color]\nbrightness = 900\n", "from 0 to 100"),
+        ("[wallpaper]\nsize = \"4k\"\n", "from 640x360"),
+        ("[wallpaper]\nfsp = 5\n", "fsp"),
+        ("theme = \"none\"\n", "chunky"),
+        ("[ascii]\npixel_size = 0\n", "from 1"),
+        ("[ascii]\ncustom_chars = \" ░\"\n", "printable ASCII"),
+        ("brightness=", "brightness="),
+    ] {
+        fs::write(sandbox.settings(), text).unwrap();
+        for arguments in [
+            &["config"][..],
+            &["config", "fps", "5"],
+            &["convert", STILL],
+        ] {
+            sandbox.cimate(arguments).assert().code(1).stderr(
+                predicate::str::contains(sandbox.settings().to_str().unwrap())
+                    .and(predicate::str::contains(hint)),
+            );
+        }
+        assert_eq!(fs::read_to_string(sandbox.settings()).unwrap(), text);
+    }
+    assert_eq!(fs::read(sandbox.wallpaper()).unwrap(), wallpaper);
 }
 
 #[test]
 fn init_writes_its_own_kitty_file_and_includes_it_once() {
     let sandbox = Sandbox::new();
-    fs::create_dir_all(sandbox.kitty("")).unwrap();
-    fs::write(sandbox.kitty("kitty.conf"), "font_size 11.5").unwrap();
+    fs::create_dir_all(kitty(&sandbox, "")).unwrap();
+    fs::write(kitty(&sandbox, "kitty.conf"), "font_size 11.5").unwrap();
 
     for _ in 0..2 {
         sandbox.cimate(&["init"]).assert().success();
     }
 
     assert_eq!(
-        fs::read_to_string(sandbox.kitty("kitty.conf")).unwrap(),
+        fs::read_to_string(kitty(&sandbox, "kitty.conf")).unwrap(),
         "font_size 11.5\ninclude cimate.conf\n"
     );
     assert_eq!(
-        fs::read_to_string(sandbox.kitty("kitty.conf.cimate-bak")).unwrap(),
+        fs::read_to_string(kitty(&sandbox, "kitty.conf.cimate-bak")).unwrap(),
         "font_size 11.5"
     );
-    let own = fs::read_to_string(sandbox.kitty("cimate.conf")).unwrap();
+    let own = fs::read_to_string(kitty(&sandbox, "cimate.conf")).unwrap();
     let settings: Vec<&str> = own
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -390,7 +345,7 @@ fn init_writes_its_own_kitty_file_and_includes_it_once() {
 fn repeating_init_writes_nothing_so_kitty_keeps_its_zoom() {
     let sandbox = Sandbox::new();
     sandbox.cimate(&["init"]).assert().success();
-    let files = ["cimate.conf", "kitty.conf"].map(|name| sandbox.kitty(name));
+    let files = ["cimate.conf", "kitty.conf"].map(|name| kitty(&sandbox, name));
     let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
     for file in &files {
         fs::File::options()
@@ -412,10 +367,10 @@ fn repeating_init_writes_nothing_so_kitty_keeps_its_zoom() {
 fn init_replaces_an_outdated_file_of_its_own() {
     let sandbox = Sandbox::new();
     sandbox.cimate(&["init"]).assert().success();
-    let current = fs::read(sandbox.kitty("cimate.conf")).unwrap();
-    fs::write(sandbox.kitty("cimate.conf"), "background_tint 0.9\n").unwrap();
+    let current = fs::read(kitty(&sandbox, "cimate.conf")).unwrap();
+    fs::write(kitty(&sandbox, "cimate.conf"), "background_tint 0.9\n").unwrap();
     sandbox.cimate(&["init"]).assert().success();
-    assert_eq!(fs::read(sandbox.kitty("cimate.conf")).unwrap(), current);
+    assert_eq!(fs::read(kitty(&sandbox, "cimate.conf")).unwrap(), current);
 }
 
 #[test]
@@ -423,8 +378,8 @@ fn init_works_without_an_existing_kitty_config() {
     let sandbox = Sandbox::new();
     sandbox.cimate(&["init"]).assert().success();
     assert_eq!(
-        fs::read_to_string(sandbox.kitty("kitty.conf")).unwrap(),
+        fs::read_to_string(kitty(&sandbox, "kitty.conf")).unwrap(),
         "include cimate.conf\n"
     );
-    assert!(!sandbox.kitty("kitty.conf.cimate-bak").exists());
+    assert!(!kitty(&sandbox, "kitty.conf.cimate-bak").exists());
 }

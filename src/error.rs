@@ -40,8 +40,8 @@ pub enum Error {
     NoHomeDirectory,
     #[error("cannot access {}", .path.display())]
     Access { path: PathBuf, source: io::Error },
-    #[error("invalid setting {line:?} in {}", .path.display())]
-    InvalidSetting { path: PathBuf, line: String },
+    #[error("{} is not valid\n{reason}", .path.display())]
+    InvalidConfig { path: PathBuf, reason: String },
     #[error("cannot write {}", .path.display())]
     Write {
         path: PathBuf,
@@ -57,6 +57,13 @@ pub enum Error {
 }
 
 impl Error {
+    pub(crate) fn invalid_config(path: &std::path::Path, reason: impl std::fmt::Display) -> Self {
+        Self::InvalidConfig {
+            path: path.to_owned(),
+            reason: reason.to_string().trim_end().to_owned(),
+        }
+    }
+
     pub(crate) fn access(path: &std::path::Path, source: io::Error) -> Self {
         Self::Access {
             path: path.to_owned(),

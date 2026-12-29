@@ -21,7 +21,7 @@ use crate::{
     config::Config,
     decoder::{self, Frame, Moving, Source},
     terminal::kitty::kitties::Kitties,
-    wallpaper::{self, Encoding, Size, data_directory},
+    wallpaper::{self, Encoding, data_directory},
 };
 use film::{Film, Found, Identity, Recorder, Shelf};
 
@@ -72,12 +72,12 @@ pub fn stop() -> Result<()> {
 }
 
 pub fn play(path: &Path, config: &Config) -> Result<()> {
+    let config = &config.while_moving();
     let _ = setsid();
     let _turn = Turn::take()?;
     Player {
         path,
         config,
-        size: config.size.while_moving(),
         kitties: Kitties::meet()?,
         due: Instant::now(),
         is_announced: false,
@@ -88,7 +88,6 @@ pub fn play(path: &Path, config: &Config) -> Result<()> {
 struct Player<'a> {
     path: &'a Path,
     config: &'a Config,
-    size: Size,
     kitties: Kitties,
     due: Instant,
     is_announced: bool,
@@ -108,12 +107,7 @@ impl Player<'_> {
                     self.record(&shelf)
                 }
             };
-            let source = decoder::open(
-                self.path,
-                self.size.visible_detail(),
-                self.config.frame_rate,
-            )?;
-            let Source::Moving(source) = source else {
+            let Source::Moving(source) = decoder::open(self.path, self.config)? else {
                 return Ok(());
             };
             found = match self.stream(source, recorder)? {
@@ -133,8 +127,7 @@ impl Player<'_> {
     }
 
     fn identity(&self) -> Option<Identity> {
-        let look = (self.size, self.config.brightness, self.config.frame_rate);
-        Identity::of(self.path, look).ok()
+        Identity::of(self.path, self.config).ok()
     }
 
     fn stream(&mut self, source: Moving, mut recorder: Option<Recorder>) -> Result<Option<Film>> {
@@ -145,10 +138,10 @@ impl Player<'_> {
         let mut shown = None;
         loop {
             while let Some(Frame { image, delay }) = frames.next()? {
-                let grid = wallpaper::arrange(&image, self.size);
+                let grid = wallpaper::arrange(&image, self.config);
                 drop(image);
                 if shown.as_ref() != Some(&grid) {
-                    let canvas = wallpaper::draw(&grid, self.size, self.config.brightness);
+                    let canvas = wallpaper::draw(&grid, self.config);
                     let encoding = match recorder {
                         Some(_) => Encoding::Small,
                         None => Encoding::Quick,

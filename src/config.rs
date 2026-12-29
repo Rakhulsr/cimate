@@ -1,3 +1,5 @@
+pub mod source;
+
 use std::{
     env,
     fmt::{self, Display},
@@ -8,9 +10,19 @@ use std::{
     time::Duration,
 };
 
-use crate::{Error, Result, wallpaper::Size};
+use serde::Deserialize;
+use toml_edit::{DocumentMut, Item, TomlError, Value};
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+use crate::{
+    Error, Result,
+    state::State,
+    theme::{Animation, Ascii, Coloring, Layout, Theme, builtin::BuiltIn},
+    wallpaper::Size,
+};
+use source::{Directories, TEMPLATE};
+
+#[derive(Clone, Copy, Debug, Deserialize, Hash, PartialEq, Eq)]
+#[serde(try_from = "i64")]
 pub struct Brightness(u8);
 
 impl Brightness {
@@ -37,13 +49,22 @@ impl FromStr for Brightness {
     }
 }
 
+impl TryFrom<i64> for Brightness {
+    type Error = &'static str;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        value.to_string().parse()
+    }
+}
+
 impl Display for Brightness {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
     }
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Hash, PartialEq, Eq)]
+#[serde(try_from = "i64")]
 pub struct FrameRate(u32);
 
 impl FrameRate {
@@ -70,63 +91,185 @@ impl FromStr for FrameRate {
     }
 }
 
+impl TryFrom<i64> for FrameRate {
+    type Error = &'static str;
+
+    fn try_from(value: i64) -> Result<Self, Self::Error> {
+        value.to_string().parse()
+    }
+}
+
 impl Display for FrameRate {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub struct Config {
-    pub brightness: Brightness,
     pub size: Size,
     pub frame_rate: FrameRate,
-    pub image: Option<PathBuf>,
+    pub theme: Theme,
 }
 
 impl Config {
-    pub fn default_path() -> Result<PathBuf> {
-        Ok(base_directory("XDG_CONFIG_HOME", ".config")?.join("cimate/config"))
+    pub fn load(directories: &Directories) -> Result<Self> {
+        match directories.config()? {
+            Some((path, text)) => Self::read(&path, &text),
+            None => Ok(Self::default()),
+        }
     }
 
-    pub fn load(path: &Path) -> Result<Self> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
-            Err(source) => return Err(Error::access(path, source)),
+    fn read(path: &Path, text: &str) -> Result<Self> {
+        let settings: Settings = source::parse(path, text)?;
+        let mut document = open(path, settings.theme.text())?;
+        overlay(&mut document, &open(path, text)?);
+        toml_edit::de::from_document::<Settings>(document)
+            .map(Self::from)
+            .map_err(|error| Error::invalid_config(path, error))
+    }
+
+    pub fn while_moving(&self) -> Self {
+        Self {
+            size: self.size.while_moving(),
+            ..self.clone()
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Settings {
+    theme: BuiltIn,
+    wallpaper: Wallpaper,
+    ascii: Ascii,
+    color: Coloring,
+    layout: Layout,
+    animation: Animation,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Wallpaper {
+    size: Size,
+    fps: FrameRate,
+}
+
+impl From<Settings> for Config {
+    fn from(settings: Settings) -> Self {
+        Self {
+            size: settings.wallpaper.size,
+            frame_rate: settings.wallpaper.fps,
+            theme: Theme {
+                ascii: settings.ascii,
+                color: settings.color,
+                layout: settings.layout,
+                animation: settings.animation,
+            },
+        }
+    }
+}
+
+fn overlay(theme: &mut DocumentMut, own: &DocumentMut) {
+    for (name, item) in own.iter() {
+        let section = theme.get_mut(name).and_then(Item::as_table_like_mut);
+        if let (Some(section), Some(values)) = (section, item.as_table_like()) {
+            for (key, value) in values.iter() {
+                section.insert(key, value.clone());
+            }
+        } else {
+            theme.insert(name, item.clone());
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Change {
+    Brightness(Brightness),
+    Size(Size),
+    FrameRate(FrameRate),
+}
+
+impl Change {
+    pub fn save(self, directories: &Directories) -> Result<()> {
+        let (path, text) = match directories.config()? {
+            Some(found) => found,
+            None => (directories.user_config(), TEMPLATE.to_owned()),
         };
-        let mut config = Self::default();
-        for line in text.lines() {
-            let invalid = || Error::InvalidSetting {
-                path: path.to_owned(),
-                line: line.to_owned(),
-            };
-            match line.split_once('=').ok_or_else(invalid)? {
-                ("brightness", value) => {
-                    config.brightness = value.parse().map_err(|_| invalid())?;
-                }
-                ("size", value) => config.size = value.parse().map_err(|_| invalid())?,
-                ("fps", value) => config.frame_rate = value.parse().map_err(|_| invalid())?,
-                ("image", value) => config.image = Some(value.into()),
-                _ => return Err(invalid()),
+        source::parse::<Settings>(&path, &text)?;
+        let mut document = open(&path, &text)?;
+        self.apply(&mut document);
+        write(&path, &document)
+    }
+
+    fn apply(self, document: &mut DocumentMut) {
+        let (section, key, value) = match self {
+            Self::Brightness(brightness) => (
+                "color",
+                "brightness",
+                Value::from(i64::from(brightness.percent())),
+            ),
+            Self::Size(size) => ("wallpaper", "size", Value::from(size.to_string())),
+            Self::FrameRate(rate) => ("wallpaper", "fps", Value::from(i64::from(rate.0))),
+        };
+        let section = document.entry(section).or_insert_with(toml_edit::table);
+        let Some(section) = section.as_table_like_mut() else {
+            return;
+        };
+        match section.get_mut(key).and_then(Item::as_value_mut) {
+            Some(old) => {
+                let decor = old.decor().clone();
+                *old = value;
+                *old.decor_mut() = decor;
+            }
+            None => {
+                section.insert(key, Item::Value(value));
             }
         }
-        Ok(config)
     }
+}
 
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let mut text = format!(
-            "brightness={}\nsize={}\nfps={}\n",
-            self.brightness, self.size, self.frame_rate
-        );
-        let image = self.image.as_deref().and_then(Path::to_str);
-        if let Some(image) = image.filter(|image| !image.contains(['\n', '\r'])) {
-            text.push_str(&format!("image={image}\n"));
-        }
-        path.parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(path, text))
-            .map_err(|source| Error::access(path, source))
+fn open(path: &Path, text: &str) -> Result<DocumentMut> {
+    text.parse()
+        .map_err(|error: TomlError| Error::invalid_config(path, error))
+}
+
+fn write(path: &Path, document: &DocumentMut) -> Result<()> {
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(path, document.to_string()))
+        .map_err(|source| Error::access(path, source))
+}
+
+pub fn migrate(directories: &Directories) -> Result<()> {
+    let old = directories.user().join("config");
+    let new = directories.user_config();
+    if !old.is_file() || new.exists() {
+        return Ok(());
+    }
+    let text = fs::read_to_string(&old).map_err(|source| Error::access(&old, source))?;
+    let mut document = open(&new, TEMPLATE)?;
+    let mut state = State::load()?;
+    for line in text.lines() {
+        let invalid = || Error::invalid_config(&old, format!("invalid setting {line:?}"));
+        let (key, value) = line.split_once('=').ok_or_else(invalid)?;
+        let change = match key {
+            "brightness" => Change::Brightness(value.parse().map_err(|_| invalid())?),
+            "size" => Change::Size(value.parse().map_err(|_| invalid())?),
+            "fps" => Change::FrameRate(value.parse().map_err(|_| invalid())?),
+            "image" => {
+                state.image.get_or_insert_with(|| value.into());
+                continue;
+            }
+            _ => return Err(invalid()),
+        };
+        change.apply(&mut document);
+    }
+    state.save()?;
+    write(&new, &document)?;
+    match fs::rename(&old, directories.user().join("config.bak")) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(Error::access(&old, error)),
+        _ => Ok(()),
     }
 }
 
@@ -161,27 +304,100 @@ mod tests {
         }
     }
 
-    #[test]
-    fn settings_survive_saving() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("nested/config");
-        assert_eq!(Config::load(&path).unwrap(), Config::default());
-        let config = Config {
-            brightness: "40".parse().unwrap(),
-            size: "800x600".parse().unwrap(),
-            frame_rate: "24".parse().unwrap(),
-            image: Some("/photos/a = b.jpg".into()),
-        };
-        config.save(&path).unwrap();
-        assert_eq!(Config::load(&path).unwrap(), config);
+    fn after(change: Change, text: &str) -> String {
+        let mut document = open(Path::new("config.toml"), text).unwrap();
+        change.apply(&mut document);
+        document.to_string()
     }
+
+    fn read(text: &str) -> Config {
+        Config::read(Path::new("config.toml"), text).unwrap()
+    }
+
     #[test]
-    fn settings_from_before_a_setting_existed_still_load() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("config");
-        fs::write(&path, "brightness=40\nsize=800x600\n").unwrap();
-        let config = Config::load(&path).unwrap();
-        assert_eq!(config.brightness.percent(), 40);
-        assert_eq!(config.frame_rate, FrameRate::default());
+    fn the_template_is_the_default_and_shows_every_default_value() {
+        let mut defaults = Config::default();
+        defaults.theme.color.brightness = Some(Brightness::default());
+        assert_eq!(read(TEMPLATE), defaults);
+
+        let shown: String = TEMPLATE
+            .lines()
+            .filter(|line| !line.contains("custom_chars"))
+            .map(|line| match line.strip_prefix("# ") {
+                Some(value) if value.contains(" = ") => format!("{value}\n"),
+                _ => format!("{line}\n"),
+            })
+            .collect();
+        assert_eq!(shown.matches(" = ").count(), 16);
+        assert_eq!(read(&shown), defaults);
+    }
+
+    #[test]
+    fn own_values_replace_those_of_the_theme() {
+        let airy = read("theme = \"airy\"").theme;
+        assert_eq!(airy.ascii.spacing.get(), 3);
+        for own in [
+            "[ascii]\nspacing = 5",
+            "ascii = { spacing = 5 }",
+            "ascii.spacing = 5",
+        ] {
+            let mut theme = read(&format!("theme = \"airy\"\n{own}")).theme;
+            assert_eq!(theme.ascii.spacing.get(), 5, "{own}");
+            theme.ascii.spacing = airy.ascii.spacing;
+            assert_eq!(theme, airy, "{own}");
+        }
+        let text = "theme = \"mono\"\n[layout]\npadding = 2\n[wallpaper]\nfps = 5\n";
+        let config = read(text);
+        assert_eq!(config.theme.layout.padding.get(), 2);
+        assert_eq!(config.frame_rate.to_string(), "5");
+        assert_eq!(config.theme.color, read("theme = \"mono\"").theme.color);
+    }
+
+    #[test]
+    fn every_theme_differs_and_leaves_the_brightness_to_the_user() {
+        let themes = ["default", "airy", "chunky", "mono"]
+            .map(|name| read(&format!("theme = \"{name}\"")).theme);
+        assert_eq!(themes[0], Theme::default());
+        for (index, theme) in themes.iter().enumerate() {
+            assert_eq!(theme.color.brightness, None);
+            assert!(!themes[..index].contains(theme));
+        }
+    }
+
+    #[test]
+    fn an_unknown_theme_is_an_error_with_the_known_ones() {
+        let error = Config::read(Path::new("config.toml"), "theme = \"nope\"").unwrap_err();
+        let message = error.to_string();
+        for word in ["config.toml", "nope", "default", "airy", "chunky", "mono"] {
+            assert!(message.contains(word), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_change_keeps_everything_else() {
+        let text =
+            "# mine\n[color]\nbrightness = 20 # dim\ncontrast = 1.5\n\n[wallpaper]\nfps = 5\n";
+        assert_eq!(
+            after(Change::Brightness("40".parse().unwrap()), text),
+            text.replace("20", "40")
+        );
+        assert_eq!(
+            after(Change::FrameRate("24".parse().unwrap()), text),
+            text.replace("fps = 5", "fps = 24")
+        );
+    }
+
+    #[test]
+    fn a_change_adds_what_is_missing() {
+        for text in [
+            "",
+            "# mine\n[ascii]\nspacing = 2\n",
+            "[wallpaper]\nfps = 5\n",
+        ] {
+            let changed = after(Change::Size("800x600".parse().unwrap()), text);
+            assert!(changed.starts_with(text), "{changed}");
+            let settings: Settings = source::parse(Path::new("config.toml"), &changed).unwrap();
+            assert_eq!(settings.wallpaper.size.to_string(), "800x600");
+        }
     }
 }
