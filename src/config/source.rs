@@ -1,6 +1,6 @@
 use std::{
     env, fs,
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -45,11 +45,6 @@ impl Directories {
         }
         Ok(None)
     }
-
-    pub fn export(&self) -> Result<()> {
-        fs::create_dir_all(&self.user).map_err(|source| Error::access(&self.user, source))?;
-        write_if_missing(&self.user_config(), TEMPLATE)
-    }
 }
 
 pub fn parse<T: DeserializeOwned>(path: &Path, text: &str) -> Result<T> {
@@ -65,18 +60,6 @@ fn read(path: &Path) -> Result<Option<String>> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(source) => Err(Error::access(path, source)),
     }
-}
-
-fn write_if_missing(path: &Path, text: &str) -> Result<()> {
-    let mut file = match fs::File::create_new(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(()),
-        Err(source) => return Err(Error::access(path, source)),
-    };
-    file.write_all(text.as_bytes()).map_err(|source| {
-        let _ = fs::remove_file(path);
-        Error::access(path, source)
-    })
 }
 
 #[cfg(test)]

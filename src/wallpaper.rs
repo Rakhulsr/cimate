@@ -37,6 +37,21 @@ pub struct Size {
 }
 
 impl Size {
+    pub(crate) const COMMON: [Self; 3] = [
+        Self {
+            width: 1920,
+            height: 1080,
+        },
+        Self {
+            width: 2560,
+            height: 1440,
+        },
+        Self {
+            width: 3840,
+            height: 2160,
+        },
+    ];
+
     pub fn while_moving(self) -> Self {
         let (width, height) = (u64::from(self.width), u64::from(self.height));
         let (most_wide, most_tall) = (u64::from(LARGEST_MOVING.0), u64::from(LARGEST_MOVING.1));

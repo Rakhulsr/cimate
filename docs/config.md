@@ -2,13 +2,20 @@
 
 ## Settings
 
-Everything works without a file. To change more than the three settings below, write the file once and edit it:
+Everything works without a file. `cimate init` asks for the theme, the wallpaper size, the fps and the brightness, writes `config.toml` with a comment for every value and sets up Kitty:
 
 ```
-cimate config init                 # writes config.toml, keeps an existing one
+$ cimate init
+? Theme
+> default - small characters in the colors of the image (recommended)
+  airy - room between the characters
+  chunky - large characters
+  mono - one color, green
 ```
 
-It is `$XDG_CONFIG_HOME/cimate/config.toml`, `~/.config/cimate/config.toml` by default. Edits apply the next time a wallpaper is drawn. Every line may be left out; a misspelled name or a value outside its range is an error that names the line, and the wallpaper stays as it was.
+Up, down and enter choose; Esc or Ctrl+C leaves every file as it was. It can be run again at any time: the current values are preselected, and only the answers that differ are written. Without a terminal it asks nothing and keeps the settings, or uses the defaults.
+
+To change more than that, edit the file. It is `$XDG_CONFIG_HOME/cimate/config.toml`, `~/.config/cimate/config.toml` by default. Edits apply the next time a wallpaper is drawn. Every line may be left out; a misspelled name or a value outside its range is an error that names the line, and the wallpaper stays as it was.
 
 Three settings can also be changed from the shell, which changes that one value in `config.toml` and redraws the last image right away in every open Kitty:
 
@@ -64,7 +71,7 @@ spacing = 5
 | `chunky` | `pixel_size = 3` |
 | `mono` | `charset = "detailed"`, `mode = "mono"`, `tint = "#33FF99"`, `contrast = 1.2` |
 
-A value written in `config.toml` replaces the one of the theme, so the example is `airy` with a spacing of 5. In the file from `cimate config init` those values are commented out; remove the `# ` before a line to use it.
+A value written in `config.toml` replaces the one of the theme, so the example is `airy` with a spacing of 5. In the file written by `cimate init` those values are commented out; remove the `# ` before a line to use it.
 
 A `config.toml` in the folder of the `cimate` program is used instead of the one in `~/.config/cimate`.
 
@@ -100,9 +107,11 @@ What it costs is in [benchmark.md](benchmark.md#moving-wallpapers).
 
 The font and the position of the image.
 
-## What `cimate init` changes in Kitty
+## What `cimate init` changes
 
-It works in `$KITTY_CONFIG_DIRECTORY`, or `~/.config/kitty` by default:
+It writes `config.toml`, the one beside the program if there is one, and moves settings of version 0.2.0 into it. A file that would stay the same is not written.
+
+For Kitty it works in `$KITTY_CONFIG_DIRECTORY`, or `~/.config/kitty` by default:
 
 - writes `cimate.conf`, replacing an earlier one if it differs;
 - adds `include cimate.conf` to `kitty.conf` if it is not there, after copying the original to `kitty.conf.cimate-bak`.

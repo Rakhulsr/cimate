@@ -93,15 +93,15 @@ fn extreme_numbers_still_make_a_wallpaper() {
 }
 
 #[test]
-fn config_init_writes_one_file_once() {
+fn init_writes_one_config_once() {
     let sandbox = Sandbox::new();
     let settings = sandbox.settings();
     let init = || {
         sandbox
-            .cimate(&["config", "init"])
+            .cimate(&["init"])
             .assert()
             .success()
-            .stdout(format!("{}\n", settings.display()));
+            .stdout(predicate::str::contains(settings.to_str().unwrap()));
     };
     init();
     assert!(fs::read_to_string(&settings).unwrap().contains("theme = "));
@@ -113,12 +113,12 @@ fn config_init_writes_one_file_once() {
 }
 
 #[test]
-fn config_init_reports_a_folder_it_cannot_write() {
+fn init_reports_a_folder_it_cannot_write() {
     let sandbox = Sandbox::new();
     fs::create_dir_all(sandbox.path("config")).unwrap();
     let blocked = sandbox.path("config/cimate");
     fs::write(&blocked, "").unwrap();
-    sandbox.cimate(&["config", "init"]).assert().code(1).stderr(
+    sandbox.cimate(&["init"]).assert().code(1).stderr(
         predicate::str::contains("cannot access")
             .and(predicate::str::contains(blocked.to_str().unwrap())),
     );
@@ -127,7 +127,7 @@ fn config_init_reports_a_folder_it_cannot_write() {
 #[test]
 fn changing_a_setting_changes_one_line() {
     let sandbox = Sandbox::new();
-    sandbox.cimate(&["config", "init"]).assert().success();
+    sandbox.cimate(&["init"]).assert().success();
     let before = fs::read_to_string(sandbox.settings()).unwrap();
     sandbox.cimate(&["config", "fps", "5"]).assert().success();
     let after = fs::read_to_string(sandbox.settings()).unwrap();

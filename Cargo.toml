@@ -10,6 +10,7 @@ repository = "https://github.com/Rakhulsr/cimate"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
+inquire = { version = "0.9.5", default-features = false, features = ["console"] }
 rustix = { version = "1.1.7", features = ["event", "fs", "process"] }
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.26"
@@ -18,6 +19,7 @@ toml_edit = { version = "0.25.22", features = ["serde"] }
 [dev-dependencies]
 assert_cmd = "2.2.2"
 predicates = "3.1.4"
+rustix = { version = "1.1.7", features = ["pty", "termios"] }
 tempfile = "3.27.0"
 
 [lints.rust]
