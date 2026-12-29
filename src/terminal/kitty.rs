@@ -33,16 +33,11 @@ pub fn init(directory: &Path, wallpaper: &Path) -> Result<()> {
 
 pub fn share_background(image: &Path) -> Result<()> {
     let mut others = Kitties::others()?;
-    let mut shown = None;
-    while !others.is_empty() {
-        let png = fs::read(image).map_err(|source| Error::access(image, source))?;
-        if shown.as_ref() == Some(&png) {
-            break;
-        }
-        others.show_and_keep(&png)?;
-        shown = Some(png);
+    if others.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let png = fs::read(image).map_err(|source| Error::access(image, source))?;
+    others.show_and_keep(&png)
 }
 
 pub fn set_background(image: &Path) -> Result<()> {

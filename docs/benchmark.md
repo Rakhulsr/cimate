@@ -25,7 +25,7 @@ A still image is sent to every open Kitty by the same process, which then exits.
 | 16 | 330 ms | 20.5 MB |
 | 4, one of them frozen | 1187 ms | 20.6 MB |
 
-Eight `cimate convert` at once took 161 MB together, and nothing was left running.
+Commands given at the same time run one after another, so only one of them holds an image.
 
 The background process of a moving wallpaper takes 5.4 MB and 0.5% of a core with one Kitty, 5.6 MB and 1.2% with 4, and 5.5 MB and 2.5% with 16. This is resident memory while the stored frames are replayed.
 

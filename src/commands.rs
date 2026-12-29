@@ -1,4 +1,12 @@
-use std::path::{self, Path, PathBuf};
+use std::{
+    fs::{self, File},
+    path::{self, Path, PathBuf},
+};
+
+use rustix::{
+    fs::{FlockOperation, flock},
+    io::retry_on_intr,
+};
 
 use crate::{
     Error, Result,
@@ -7,7 +15,7 @@ use crate::{
     player,
     state::State,
     terminal::kitty::{self, kitties::Kitties},
-    wallpaper::{self, Size},
+    wallpaper::{self, Size, data_directory},
 };
 
 pub fn init() -> Result<PathBuf> {
@@ -21,6 +29,7 @@ pub fn convert(image_path: &Path) -> Result<()> {
     if player::is_background_process() {
         return player::play(image_path, &Config::load(&directories)?);
     }
+    let _turn = wait_for_other_commands()?;
     config::migrate(&directories)?;
     let image = path::absolute(image_path).map_err(|source| Error::access(image_path, source))?;
     let drawn = draw(image_path, &Config::load(&directories)?)?;
@@ -71,12 +80,25 @@ pub fn set_frame_rate(frame_rate: FrameRate) -> Result<()> {
 
 fn change(change: Change) -> Result<()> {
     let directories = Directories::find()?;
+    let _turn = wait_for_other_commands()?;
     config::migrate(&directories)?;
     change.save(&directories)?;
     match State::load()?.image {
         Some(image) => present(&draw(&image, &Config::load(&directories)?)?, &image),
         None => Ok(()),
     }
+}
+
+fn wait_for_other_commands() -> Result<File> {
+    let directory = data_directory()?;
+    let path = directory.join("command.lock");
+    fs::create_dir_all(&directory)
+        .and_then(|()| File::create(&path))
+        .and_then(|lock| {
+            retry_on_intr(|| flock(&lock, FlockOperation::LockExclusive))?;
+            Ok(lock)
+        })
+        .map_err(|source| Error::access(&path, source))
 }
 
 struct Drawn {

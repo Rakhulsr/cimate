@@ -25,6 +25,12 @@ use rustix::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(30);
+const KITTEN: &str = r#"#!/bin/sh
+if [ -n "$KITTEN_WAITS" ]; then
+    : >"$0.waits"
+    while [ ! -e "$0.may_go" ]; do /usr/bin/sleep 0.01; done
+fi
+"#;
 const FFMPEG: &str = r#"#!/bin/sh
 frames=$(/usr/bin/cat "$0.frames")
 case "$*" in
@@ -181,7 +187,7 @@ impl Desk {
         let path = |name: &str| directory.path().join(name);
         fs::create_dir_all(path("bin")).unwrap();
         fs::create_dir_all(path("config/cimate")).unwrap();
-        program::install(&path("bin/kitten"), "#!/bin/sh\n");
+        program::install(&path("bin/kitten"), KITTEN);
         program::install(&path("bin/ffmpeg"), FFMPEG);
         fs::write(
             path("config/cimate/config.toml"),
@@ -790,6 +796,32 @@ fn a_kitty_that_does_not_answer_holds_a_still_image_up_only_briefly() {
     assert!(start.elapsed() < PATIENCE);
     let wallpaper = fs::read(desk.path("data/cimate/wallpaper.png")).unwrap();
     assert!(other.shows(&wallpaper));
+}
+
+#[test]
+fn a_still_image_set_while_a_video_is_starting_is_what_stays() {
+    let desk = Desk::new();
+    fs::copy("tests/fixtures/sample.png", desk.path("still.png")).unwrap();
+    let start = |name: &str, kitten_waits: &str| {
+        let mut command = Command::new(assert_cmd::cargo::cargo_bin!("cimate"));
+        command.arg("convert").arg(desk.path(name));
+        desk.prepare(&mut command)
+            .env("KITTEN_WAITS", kitten_waits)
+            .spawn()
+            .unwrap()
+    };
+    let mut video = start("video.mp4", "yes");
+    wait_until("the video is starting", || {
+        desk.path("bin/kitten.waits").exists()
+    });
+    let mut still = start("still.png", "");
+    thread::sleep(Duration::from_secs(1));
+    fs::write(desk.path("bin/kitten.may_go"), "").unwrap();
+    assert!(video.wait().unwrap().success());
+    assert!(still.wait().unwrap().success());
+    assert_eq!(desk.player(), None);
+    let state = fs::read_to_string(desk.path("data/cimate/state")).unwrap();
+    assert!(state.ends_with("still.png\n"), "{state}");
 }
 
 #[test]
