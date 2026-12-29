@@ -1,6 +1,7 @@
+mod program;
+
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -19,11 +20,9 @@ impl Sandbox {
 
     pub fn with_kitten(exit_code: u8) -> Self {
         let sandbox = Self::new();
-        let kitten = sandbox.path("kitten");
         let script =
             format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$KITTEN_LOG\"\nexit {exit_code}\n");
-        fs::write(&kitten, script).unwrap();
-        fs::set_permissions(&kitten, fs::Permissions::from_mode(0o755)).unwrap();
+        program::install(&sandbox.path("kitten"), &script);
         sandbox
     }
 

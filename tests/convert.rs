@@ -127,6 +127,7 @@ fn a_closed_output_is_an_error_and_not_a_panic() {
     let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("cimate"))
         .arg("config")
         .env("XDG_CONFIG_HOME", sandbox.path("config"))
+        .env("XDG_DATA_HOME", sandbox.path("data"))
         .stdout(writer)
         .stderr(std::process::Stdio::piped())
         .output()
