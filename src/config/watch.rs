@@ -106,12 +106,19 @@ impl Watch {
         let is_config_new = watched
             .iter()
             .any(|entry| !self.watched.contains(entry) && entry.1.is_file());
+        for (watch, _) in &self.watched {
+            if !watched.iter().any(|(kept, _)| kept == watch) {
+                match inotify::remove_watch(&self.events, *watch) {
+                    Ok(()) | Err(Errno::INVAL) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
         self.watched = watched;
         Ok(is_config_new)
     }
 
     // Editors replace a file by renaming another over it, so folders are watched and not files.
-    // While the folder is missing, the nearest one above it tells when the next part appears.
     fn watch_folder_of(&self, path: &Path) -> io::Result<Option<(i32, PathBuf)>> {
         let flags = WatchFlags::CLOSE_WRITE
             | WatchFlags::MOVED_TO
@@ -139,7 +146,10 @@ impl AsFd for Watch {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs::File, os::unix::fs::symlink};
+    use std::{
+        fs::File,
+        os::{fd::AsRawFd, unix::fs::symlink},
+    };
 
     use super::*;
 
@@ -264,5 +274,26 @@ mod tests {
         let blocked = root.path().join("blocked");
         fs::write(&blocked, "").unwrap();
         assert!(!watch(&[&blocked]).has_save().unwrap());
+    }
+
+    #[test]
+    fn a_folder_that_was_moved_away_is_not_watched_any_more() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = root.path().join("settings");
+        fs::create_dir(&settings).unwrap();
+        let mut watch = watch(&[&settings]);
+        for round in 0..5 {
+            fs::rename(&settings, root.path().join(round.to_string())).unwrap();
+            fs::create_dir(&settings).unwrap();
+            assert!(!watch.has_save().unwrap());
+        }
+        let info = format!("/proc/self/fdinfo/{}", watch.events.as_raw_fd());
+        let watches = fs::read_to_string(info)
+            .unwrap()
+            .matches("inotify wd")
+            .count();
+        assert_eq!(watches, 1);
+        fs::write(settings.join("config.toml"), "text").unwrap();
+        assert!(watch.has_save().unwrap());
     }
 }

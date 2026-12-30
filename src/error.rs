@@ -36,6 +36,8 @@ pub enum Error {
     Player { reason: String },
     #[error("cannot encode a frame")]
     Encode(#[source] image::ImageError),
+    #[error("cannot find the cimate program")]
+    Program(#[source] io::Error),
     #[error("set HOME to an absolute path")]
     NoHomeDirectory,
     #[error("cannot access {}", .path.display())]

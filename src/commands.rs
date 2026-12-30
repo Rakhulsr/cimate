@@ -1,4 +1,5 @@
 use std::{
+    env,
     fs::{self, File},
     path::{self, Path, PathBuf},
 };
@@ -38,7 +39,8 @@ pub fn init(answers: Option<Answers>) -> Result<Installed> {
     let _turn = wait_for_other_commands()?;
     config::migrate(&directories)?;
     let settings = Answers::save(answers, &directories)?;
-    kitty::init(&kitty, &wallpaper)?;
+    let program = env::current_exe().map_err(Error::Program)?;
+    kitty::init(&kitty, &wallpaper, &program)?;
     Ok(Installed { settings, kitty })
 }
 
@@ -56,6 +58,15 @@ pub fn convert(image_path: &Path) -> Result<()> {
     };
     state.save()?;
     present(&drawn, &image)
+}
+
+pub fn resume() -> Result<()> {
+    Kitties::wait_for_own()?;
+    let _turn = wait_for_other_commands()?;
+    match State::load()?.image {
+        Some(image) if !player::is_running()? => player::launch(&image, None, false),
+        _ => Ok(()),
+    }
 }
 
 pub struct Settings {
@@ -101,7 +112,10 @@ fn change(change: Change) -> Result<()> {
     if !Kitties::can_reach_own() && player::is_running()? {
         return Ok(());
     }
-    present(&draw(&image, config)?, &image)
+    match draw(&image, config) {
+        Err(Error::NoKittySocket) => Ok(()),
+        drawn => present(&drawn?, &image),
+    }
 }
 
 pub(crate) fn wait_for_other_commands() -> Result<File> {
@@ -142,12 +156,11 @@ fn present(drawn: &Drawn, image_path: &Path) -> Result<()> {
     let is_shown = kitty::set_background(&drawn.wallpaper);
     if drawn.moves {
         is_shown?;
-        return player::launch(image_path, &drawn.config, true);
+        return player::launch(image_path, Some(&drawn.config), true);
     }
     let _ = kitty::share_background(&drawn.wallpaper);
     if Kitties::can_reach_own() {
-        // Without this process only applying later saves is lost.
-        let _ = player::launch(image_path, &drawn.config, false);
+        let _ = player::launch(image_path, Some(&drawn.config), false);
     }
     is_shown
 }

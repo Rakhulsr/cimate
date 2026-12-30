@@ -2,8 +2,11 @@ pub mod kitties;
 mod socket;
 
 use std::{
-    env, fs,
-    io::ErrorKind,
+    env,
+    ffi::OsStr,
+    fs,
+    io::{self, ErrorKind},
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -12,6 +15,8 @@ use crate::{Error, Result, config::base_directory, file};
 use kitties::Kitties;
 
 const OWN_FILE: &str = "cimate.conf";
+const RESUME: &str = "cimate.sh";
+const BASE_DIRECTORIES: [&str; 3] = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"];
 
 pub fn config_directory() -> Result<PathBuf> {
     match env::var_os("KITTY_CONFIG_DIRECTORY") {
@@ -20,15 +25,31 @@ pub fn config_directory() -> Result<PathBuf> {
     }
 }
 
-pub fn init(directory: &Path, wallpaper: &Path) -> Result<()> {
+pub fn init(directory: &Path, wallpaper: &Path, program: &Path) -> Result<()> {
     fs::create_dir_all(directory).map_err(|source| Error::access(directory, source))?;
 
-    let own = directory.join(OWN_FILE);
-    let settings = settings(wallpaper);
-    if fs::read(&own).ok().as_deref() != Some(settings.as_bytes()) {
-        file::write(&own, settings).map_err(|source| Error::access(&own, source))?;
-    }
+    // Kitty reloads when its settings change, so the program they name has to be ready first.
+    let resume = directory.join(RESUME);
+    write_if_changed(&resume, &resume_script(program))?;
+    make_executable(&resume).map_err(|source| Error::access(&resume, source))?;
+    write_if_changed(&directory.join(OWN_FILE), settings(wallpaper).as_bytes())?;
     include_own_file(directory)
+}
+
+fn write_if_changed(path: &Path, content: &[u8]) -> Result<()> {
+    if fs::read(path).ok().as_deref() == Some(content) {
+        return Ok(());
+    }
+    file::write(path, content).map_err(|source| Error::access(path, source))
+}
+
+fn make_executable(path: &Path) -> io::Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    if permissions.mode() & 0o100 == 0 {
+        permissions.set_mode(permissions.mode() | 0o700);
+        fs::set_permissions(path, permissions)?;
+    }
+    Ok(())
 }
 
 pub fn share_background(image: &Path) -> Result<()> {
@@ -97,8 +118,11 @@ fn settings(wallpaper: &Path) -> String {
          allow_remote_control password\n\
          remote_control_password \"\" set-background-image\n\
          \n\
-         # A moving wallpaper reaches Kitty here, with the same permission.\n\
+         # cimate reaches Kitty here, with the same permission.\n\
          listen_on unix:cimate\n\
+         \n\
+         # The last wallpaper comes back when Kitty is opened.\n\
+         geninclude {RESUME}\n\
          \n\
          # Every new window shows the wallpaper.\n\
          background_image {}\n\
@@ -114,4 +138,43 @@ fn settings(wallpaper: &Path) -> String {
          background_tint 0.0\n",
         wallpaper.display()
     )
+}
+
+fn resume_script(program: &Path) -> Vec<u8> {
+    // Kitty started from a menu does not know the variables set in the startup file of a shell.
+    let command: Vec<Vec<u8>> = BASE_DIRECTORIES
+        .iter()
+        .filter_map(|name| {
+            let value = env::var_os(name).filter(|value| Path::new(value).is_absolute())?;
+            Some([name.as_bytes(), b"=", &quoted(&value)].concat())
+        })
+        .chain([quoted(program.as_os_str())])
+        .collect();
+    let script: Vec<&[u8]> = include_str!("kitty/resume.sh")
+        .split("COMMAND")
+        .map(str::as_bytes)
+        .collect();
+    script.join(command.join(&b' ').as_slice())
+}
+
+fn quoted(text: &OsStr) -> Vec<u8> {
+    let parts: Vec<&[u8]> = text.as_bytes().split(|&byte| byte == b'\'').collect();
+    [b"'", parts.join(&b"'\\''"[..]).as_slice(), b"'"].concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_path_is_one_word_for_the_shell() {
+        let path = OsStr::from_bytes(b"/a 'b' \"$HOME\"/\\c\n`d`/\xff/COMMAND");
+        let command = [b"printf %s ", quoted(path).as_slice()].concat();
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(OsStr::from_bytes(&command))
+            .output()
+            .unwrap();
+        assert_eq!(output.stdout, path.as_bytes());
+    }
 }
