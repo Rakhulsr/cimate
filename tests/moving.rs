@@ -1685,11 +1685,35 @@ fn a_shell_that_outlived_its_kitty_switches_the_others() {
 fn a_kitty_that_refuses_does_not_keep_the_others_on() {
     let desk = Desk::new();
     let _refusing = Kitty::listen(&desk.path("cimate-2"), false);
+    let _silent = UnixListener::bind(desk.path("cimate-3")).unwrap();
     desk.start("video.mp4");
     desk.kitty.assert_moves();
-    desk.switch("off");
+    let output = desk.cimate(&["off"]);
+    assert!(output.status.success(), "{output:?}");
+    let warning = String::from_utf8(output.stderr).unwrap();
+    assert!(warning.contains("in 2 other running Kitty"), "{warning}");
     desk.assert_everything_ended();
     desk.kitty.assert_was_cleared();
     desk.switch("on");
     desk.kitty.assert_moves();
+}
+
+#[test]
+fn switching_at_the_same_time_leaves_the_player_as_the_last_switch_says() {
+    let desk = Desk::new();
+    desk.still();
+    for _ in 0..5 {
+        let rivals: Vec<_> = ["off", "resume", "on", "resume", "off", "on"]
+            .into_iter()
+            .map(|argument| {
+                let mut rival = Command::new(assert_cmd::cargo::cargo_bin!("cimate"));
+                desk.prepare(rival.arg(argument)).spawn().unwrap()
+            })
+            .collect();
+        for mut rival in rivals {
+            assert!(rival.wait().unwrap().success());
+        }
+        let state = fs::read_to_string(desk.path("data/cimate/state")).unwrap();
+        assert_eq!(desk.player().is_none(), state.contains("power=off"));
+    }
 }

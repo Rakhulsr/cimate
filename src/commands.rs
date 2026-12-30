@@ -76,7 +76,7 @@ pub fn resume() -> Result<()> {
     let _turn = wait_for_other_commands()?;
     let state = State::load()?;
     if state.power == Power::Off {
-        return kitty::clear_background();
+        return kitty::clear_background().map(drop);
     }
     match state.image {
         Some(image) if !player::is_running()? => {
@@ -86,7 +86,7 @@ pub fn resume() -> Result<()> {
     }
 }
 
-pub fn off() -> Result<()> {
+pub fn off() -> Result<usize> {
     let _turn = wait_for_other_commands()?;
     let state = State {
         power: Power::Off,

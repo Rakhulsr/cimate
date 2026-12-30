@@ -82,7 +82,7 @@ pub fn restore_background(image: &Path) -> Result<Option<PathBuf>> {
     Ok(kitties.address())
 }
 
-pub fn clear_background() -> Result<()> {
+pub fn clear_background() -> Result<usize> {
     // Kitty does not redraw a window when its image is removed, only when it gets another one.
     let nothing = wallpaper::encode(&DynamicImage::new_rgba8(1, 1), Encoding::Small)?;
     let mut kitties = Kitties::all()?;
@@ -105,7 +105,7 @@ pub fn clear_background() -> Result<()> {
             return Err(Error::WallpaperKept);
         }
     }
-    Ok(())
+    Ok(kitties.refusals())
 }
 
 fn is_inside_kitty_without_socket() -> bool {

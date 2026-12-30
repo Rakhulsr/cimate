@@ -145,8 +145,17 @@ impl Kitties {
     pub fn show_and_keep(&mut self, png: &[u8]) -> Result<()> {
         self.offer(png, Scope::OpenAndNewWindows)?;
         self.await_answers()?;
-        self.present.retain(|kitty| !kitty.is_awaited());
+        self.present.retain(|kitty| {
+            if kitty.is_awaited() {
+                self.refusing.push(kitty.path().to_owned());
+            }
+            !kitty.is_awaited()
+        });
         Ok(())
+    }
+
+    pub fn refusals(&self) -> usize {
+        self.refusing.len()
     }
 
     pub fn keep(&mut self, png: &[u8]) -> Result<()> {

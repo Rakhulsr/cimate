@@ -31,7 +31,15 @@ fn run(command: Command) -> anyhow::Result<()> {
         }
         Command::Convert { image_path } => commands::convert(&image_path)?,
         Command::On => commands::on()?,
-        Command::Off => commands::off()?,
+        Command::Off => {
+            let refusals = commands::off()?;
+            if refusals > 0 {
+                writeln!(
+                    io::stderr(),
+                    "cimate is off, but the wallpaper may still be visible in {refusals} other running Kitty"
+                )?;
+            }
+        }
         Command::Resume => commands::resume()?,
         Command::Config { setting: None } => {
             let config = commands::settings()?;
