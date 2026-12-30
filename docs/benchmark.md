@@ -1,6 +1,10 @@
 # Benchmark
 
-Release binary for x86_64 on an AMD Ryzen 7 7435HS, wallpaper size 1920x1080. Time is the median of 10 runs, memory is the highest resident size. The call to Kitty is replaced by an empty program.
+[Commands](#commands) | [The background process](#the-background-process) | [What the wallpaper costs in Kitty](#what-the-wallpaper-costs-in-kitty) | [Moving wallpapers](#moving-wallpapers) | [Does Kitty stay as fast](#does-kitty-stay-as-fast)
+
+## Commands
+
+Release binary for x86_64 on an AMD Ryzen 7 7435HS, wallpaper size 1920x1080. Time is the median of 10 runs, memory is the highest resident size. The call to Kitty is replaced by an empty program, and no background process is started.
 
 | Command | Time | Peak memory |
 |:--|--:|--:|
@@ -12,11 +16,11 @@ Release binary for x86_64 on an AMD Ryzen 7 7435HS, wallpaper size 1920x1080. Ti
 | `cimate convert`, JPEG 6000x4000 | 287 ms | 74 MB |
 | `cimate convert`, progressive JPEG 6000x4000 | 400 ms | 148 MB |
 
-The memory is mostly the decoded image itself, which is held once. `cimate` exits after drawing and gives all of it back.
+The memory is mostly the decoded image itself, which is held once and given back when the command ends.
 
 ### Several Kitties
 
-A still image is sent to every open Kitty by the same process, which then exits. JPEG 2688x1512, median of 8 runs, with programs that only receive the image in place of the other Kitties:
+A still image is sent to every open Kitty before the command returns. JPEG 2688x1512, median of 8 runs, with programs that only receive the image in place of the other Kitties:
 
 | Open Kitties | Time | Peak memory |
 |:--|--:|--:|
@@ -27,7 +31,19 @@ A still image is sent to every open Kitty by the same process, which then exits.
 
 Commands given at the same time run one after another, so only one of them holds an image.
 
-The background process of a moving wallpaper takes 5.4 MB and 0.5% of a core with one Kitty, 5.6 MB and 1.2% with 4, and 5.5 MB and 2.5% with 16. This is resident memory while the stored frames are replayed.
+## The background process
+
+After a still image one process stays and waits until `config.toml` is saved. JPEG 1920x1080, with a program that only receives the image in place of Kitty:
+
+| | |
+|:--|--:|
+| Added to the time of `cimate convert` | 11 ms |
+| Processor time while it sleeps, over 10 seconds | 0 |
+| Resident memory before the first save | 4.7 MB |
+| Resident memory after a save | 12 MB |
+| From saving another `theme` until the new wallpaper is sent | 0.27 s |
+
+The process of a moving wallpaper takes 5.4 MB and 0.5% of a core with one Kitty, 5.6 MB and 1.2% with 4, and 5.5 MB and 2.5% with 16. This is resident memory while the stored frames are replayed.
 
 ## What the wallpaper costs in Kitty
 
@@ -52,7 +68,7 @@ A 640x480 H.264 video of 4 seconds, shown at 1280x720 and `brightness` 15 in Kit
 | video, `fps` 10 | 11.5% | 0.8% | 155 MB | 9 MB |
 | video, `fps` 15 | 17.9% | 1.1% | 155 MB | 8 MB |
 
-Every separately started Kitty draws the frames itself, so each costs what is shown for Kitty here. Windows and tabs of one Kitty share that. While no Kitty is open, `cimate` uses 0.0% and 8 MB.
+Every separately started Kitty draws the frames itself, so each costs what is shown for Kitty here. Windows and tabs of one Kitty share that. After the last Kitty is closed, `cimate` does not run.
 
 During the first round, while the frames are drawn and stored, `cimate` itself takes about 36% at 10 frames per second, and `ffmpeg` runs beside it. A video too long to be stored stays at that kind of cost.
 
