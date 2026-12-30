@@ -107,14 +107,13 @@ The first round is drawn while it plays and stored in `$XDG_CACHE_HOME/cimate`, 
 
 Only the last moving wallpaper is stored, up to 256 MB. That is about three minutes of video with the default settings, and less with a higher `brightness`, `size` or `fps`. A longer one is drawn anew all the time, with `ffmpeg` running. The folder can be deleted at any time.
 
-What it costs is in [benchmark.md](benchmark.md#moving-wallpapers).
-
 ## Other files
 
 | Path | What it holds |
 |:--|:--|
 | `~/.local/share/cimate/wallpaper.png` | the wallpaper, for a video its first frame |
-| `~/.local/share/cimate/state` | the path of the last image |
+| `~/.local/share/cimate/state` | the path of the last image, and whether `cimate` is off |
+| `~/.local/share/cimate/empty.png` | what `cimate off` shows in a Kitty it can only reach through `kitten` |
 | `~/.local/share/cimate/player.log` | why the background process could not apply a save or stopped |
 | `~/.cache/cimate` | the frames of the last moving wallpaper |
 
