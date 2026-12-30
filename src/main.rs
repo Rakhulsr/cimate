@@ -30,6 +30,8 @@ fn run(command: Command) -> anyhow::Result<()> {
             )?;
         }
         Command::Convert { image_path } => commands::convert(&image_path)?,
+        Command::On => commands::on()?,
+        Command::Off => commands::off()?,
         Command::Resume => commands::resume()?,
         Command::Config { setting: None } => {
             let config = commands::settings()?;

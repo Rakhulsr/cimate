@@ -49,6 +49,12 @@ pub enum Error {
         path: PathBuf,
         source: image::ImageError,
     },
+    #[error("no wallpaper yet, run `cimate convert <IMAGE_PATH>`")]
+    NoWallpaper,
+    #[error(
+        "cimate is off, but Kitty did not remove the wallpaper; run `cimate init` and restart Kitty"
+    )]
+    WallpaperKept,
     #[error("cannot run kitten")]
     Kitten(#[source] io::Error),
     #[error(

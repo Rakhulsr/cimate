@@ -6,9 +6,19 @@ use std::{
 
 use crate::{Error, Result, file, wallpaper::data_directory};
 
+const OFF: &str = "power=off";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Power {
+    #[default]
+    On,
+    Off,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct State {
     pub image: Option<PathBuf>,
+    pub power: Power,
 }
 
 impl State {
@@ -35,16 +45,26 @@ impl State {
                 .lines()
                 .find_map(|line| line.strip_prefix("image="))
                 .map(PathBuf::from),
+            power: if text.lines().any(|line| line == OFF) {
+                Power::Off
+            } else {
+                Power::On
+            },
         }
     }
 
     fn to_text(&self) -> String {
-        self.image
+        let image = self
+            .image
             .as_deref()
             .and_then(Path::to_str)
             .filter(|image| !image.contains(['\n', '\r']))
             .map(|image| format!("image={image}\n"))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        match self.power {
+            Power::On => image,
+            Power::Off => format!("{image}{OFF}\n"),
+        }
     }
 }
 
@@ -58,10 +78,21 @@ mod tests {
 
     #[test]
     fn what_was_shown_last_survives_saving() {
-        let state = State {
-            image: Some("/photos/a = b.jpg".into()),
-        };
-        assert_eq!(State::parse(&state.to_text()), state);
+        for image in [None, Some("/photos/a = b.jpg".into())] {
+            for power in [Power::On, Power::Off] {
+                let state = State {
+                    image: image.clone(),
+                    power,
+                };
+                assert_eq!(State::parse(&state.to_text()), state);
+            }
+        }
         assert_eq!(State::parse(""), State::default());
+    }
+
+    #[test]
+    fn a_state_of_an_older_version_is_on() {
+        let state = State::parse("image=/photos/power=off\n");
+        assert_eq!(state.power, Power::On);
     }
 }

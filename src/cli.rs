@@ -23,6 +23,10 @@ pub enum Command {
     Init,
     #[command(about = "Set an image or a video as ASCII art background of Kitty")]
     Convert { image_path: PathBuf },
+    #[command(about = "Show the last wallpaper again after `cimate off`")]
+    On,
+    #[command(about = "Remove the wallpaper from Kitty until `cimate on`")]
+    Off,
     #[command(
         about = "Show the last wallpaper again, run by Kitty when it is opened",
         hide = true

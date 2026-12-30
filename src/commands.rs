@@ -18,7 +18,7 @@ use crate::{
     },
     decoder::{self, Source},
     player,
-    state::State,
+    state::{Power, State},
     terminal::kitty::{self, kitties::Kitties},
     wallpaper::{self, Size, data_directory},
 };
@@ -53,18 +53,68 @@ pub fn convert(image_path: &Path) -> Result<()> {
     config::migrate(&directories)?;
     let image = path::absolute(image_path).map_err(|source| Error::access(image_path, source))?;
     let drawn = draw(image_path, Config::load(&directories)?)?;
-    let state = State {
-        image: Some(image.clone()),
+    let power = State::load()?.power;
+    let remember = |power| {
+        let image = Some(image.clone());
+        State { image, power }.save()
     };
-    state.save()?;
-    present(&drawn, &image)
+    remember(power)?;
+    let is_shown = present(&drawn, &image);
+    if power == Power::On {
+        return is_shown;
+    }
+    if is_shown.is_err() {
+        player::stop()?;
+        let _ = kitty::clear_background();
+        return is_shown;
+    }
+    remember(Power::On)
 }
 
 pub fn resume() -> Result<()> {
     Kitties::wait_for_own()?;
     let _turn = wait_for_other_commands()?;
-    match State::load()?.image {
-        Some(image) if !player::is_running()? => player::launch(&image, None, false),
+    let state = State::load()?;
+    if state.power == Power::Off {
+        return kitty::clear_background();
+    }
+    match state.image {
+        Some(image) if !player::is_running()? => {
+            player::launch(&image, None, false, &Kitties::own_address()?)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub fn off() -> Result<()> {
+    let _turn = wait_for_other_commands()?;
+    let state = State {
+        power: Power::Off,
+        ..State::load()?
+    };
+    state.save()?;
+    player::stop()?;
+    kitty::clear_background()
+}
+
+pub fn on() -> Result<()> {
+    let _turn = wait_for_other_commands()?;
+    let state = State::load()?;
+    let wallpaper = wallpaper::default_path()?;
+    if state.image.is_none() && !wallpaper.exists() {
+        return Err(Error::NoWallpaper);
+    }
+    let state = State {
+        power: Power::On,
+        ..state
+    };
+    state.save()?;
+    if player::is_running()? {
+        return Ok(());
+    }
+    let kitty = kitty::restore_background(&wallpaper)?;
+    match (state.image, kitty) {
+        (Some(image), Some(kitty)) => player::launch(&image, None, false, &kitty),
         _ => Ok(()),
     }
 }
@@ -105,7 +155,11 @@ fn change(change: Change) -> Result<()> {
     let _turn = wait_for_other_commands()?;
     config::migrate(&directories)?;
     change.save(&directories)?;
-    let Some(image) = State::load()?.image else {
+    let State {
+        image: Some(image),
+        power: Power::On,
+    } = State::load()?
+    else {
         return Ok(());
     };
     let config = Config::load(&directories)?;
@@ -156,11 +210,14 @@ fn present(drawn: &Drawn, image_path: &Path) -> Result<()> {
     let is_shown = kitty::set_background(&drawn.wallpaper);
     if drawn.moves {
         is_shown?;
-        return player::launch(image_path, Some(&drawn.config), true);
+        let kitty = Kitties::own_address()?;
+        return player::launch(image_path, Some(&drawn.config), true, &kitty);
     }
     let _ = kitty::share_background(&drawn.wallpaper);
-    if Kitties::can_reach_own() {
-        let _ = player::launch(image_path, Some(&drawn.config), false);
+    if Kitties::can_reach_own()
+        && let Ok(kitty) = Kitties::own_address()
+    {
+        let _ = player::launch(image_path, Some(&drawn.config), false, &kitty);
     }
     is_shown
 }

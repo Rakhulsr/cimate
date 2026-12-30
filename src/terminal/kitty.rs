@@ -11,7 +11,14 @@ use std::{
     process::Command,
 };
 
-use crate::{Error, Result, config::base_directory, file};
+use image::DynamicImage;
+
+use crate::{
+    Error, Result,
+    config::base_directory,
+    file,
+    wallpaper::{self, Encoding},
+};
 use kitties::Kitties;
 
 const OWN_FILE: &str = "cimate.conf";
@@ -61,7 +68,61 @@ pub fn share_background(image: &Path) -> Result<()> {
     others.show_and_keep(&png)
 }
 
+pub fn restore_background(image: &Path) -> Result<Option<PathBuf>> {
+    let mut kitties = Kitties::all()?;
+    if image.exists() {
+        if !kitties.is_empty() {
+            let png = fs::read(image).map_err(|source| Error::access(image, source))?;
+            kitties.show_and_keep(&png)?;
+        }
+        if is_inside_kitty_without_socket() {
+            set_background(image)?;
+        }
+    }
+    Ok(kitties.address())
+}
+
+pub fn clear_background() -> Result<()> {
+    // Kitty does not redraw a window when its image is removed, only when it gets another one.
+    let nothing = wallpaper::encode(&DynamicImage::new_rgba8(1, 1), Encoding::Small)?;
+    let mut kitties = Kitties::all()?;
+    if !kitties.is_empty() {
+        // The last frame of a player that was just ended can still be on its way to Kitty. The answer
+        // to the first image gives it time to arrive, the second replaces it.
+        for _ in 0..2 {
+            kitties
+                .show_and_keep(&nothing)
+                .map_err(|error| match error {
+                    Error::FrameRefused { .. } => Error::WallpaperKept,
+                    error => error,
+                })?;
+        }
+    }
+    if is_inside_kitty_without_socket() {
+        let path = wallpaper::data_directory()?.join("empty.png");
+        write_if_changed(&path, &nothing)?;
+        if !tell_kitten(path.as_os_str())? {
+            return Err(Error::WallpaperKept);
+        }
+    }
+    Ok(())
+}
+
+fn is_inside_kitty_without_socket() -> bool {
+    env::var_os("KITTY_WINDOW_ID").is_some() && Kitties::own_address().is_err()
+}
+
 pub fn set_background(image: &Path) -> Result<()> {
+    if tell_kitten(image.as_os_str())? {
+        Ok(())
+    } else {
+        Err(Error::KittyRefused {
+            image: image.to_owned(),
+        })
+    }
+}
+
+fn tell_kitten(image: &OsStr) -> Result<bool> {
     let status = Command::new("kitten")
         .args([
             "@",
@@ -74,13 +135,7 @@ pub fn set_background(image: &Path) -> Result<()> {
         .arg(image)
         .status()
         .map_err(Error::Kitten)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(Error::KittyRefused {
-            image: image.to_owned(),
-        })
-    }
+    Ok(status.success())
 }
 
 fn include_own_file(directory: &Path) -> Result<()> {
