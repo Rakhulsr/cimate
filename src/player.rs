@@ -1,7 +1,9 @@
 mod film;
 
 use std::{
-    env, error, fs,
+    env, error,
+    ffi::OsString,
+    fs,
     fs::File,
     io::{self, Read, Seek, Write},
     iter, mem,
@@ -36,7 +38,14 @@ pub fn is_background_process() -> bool {
     env::var_os(BACKGROUND_PROCESS).is_some()
 }
 
-pub fn launch(image_path: &Path, drawn_with: Option<&Config>, moves: bool) -> Result<()> {
+pub fn launch(
+    image_path: &Path,
+    drawn_with: Option<&Config>,
+    moves: bool,
+    kitty: &Path,
+) -> Result<()> {
+    let mut address = OsString::from("unix:");
+    address.push(kitty);
     let log_path = data_directory()?.join("player.log");
     let log_error = |source| Error::access(&log_path, source);
     let log = File::create(&log_path).map_err(log_error)?;
@@ -50,6 +59,7 @@ pub fn launch(image_path: &Path, drawn_with: Option<&Config>, moves: bool) -> Re
                     DRAWN_WITH,
                     drawn_with.map_or_else(String::new, |config| digest(config).to_string()),
                 )
+                .env("KITTY_LISTEN_ON", address)
                 .current_dir("/")
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())

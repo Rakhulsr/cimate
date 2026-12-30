@@ -52,6 +52,8 @@ impl Sandbox {
             .env("HOME", self.path("home"))
             .env_remove("KITTY_CONFIG_DIRECTORY")
             .env_remove("KITTY_LISTEN_ON")
+            .env_remove("KITTY_WINDOW_ID")
+            .env("TMPDIR", self.directory.path())
             .env("PATH", self.directory.path())
             .env("KITTEN_LOG", self.path("kitten.log"))
     }

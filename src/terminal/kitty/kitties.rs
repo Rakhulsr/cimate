@@ -31,6 +31,7 @@ const GRACE: Duration = Duration::from_millis(100);
 const OPENING_TIME: Duration = Duration::from_secs(10);
 const KNOCKING_TIME: Duration = Duration::from_secs(1);
 const KNOCKING_INTERVAL: Duration = Duration::from_millis(20);
+const ANY_KITTY: &str = "cimate-0";
 
 struct Arrival {
     path: PathBuf,
@@ -96,7 +97,25 @@ impl Kitties {
     }
 
     pub fn others() -> Result<Self> {
-        let mut others = Self {
+        Self::around(Self::own_address()?, |own, path| path != own)
+    }
+
+    pub fn all() -> Result<Self> {
+        let own = Self::own_address()
+            .ok()
+            .filter(|own| Socket::connect(own).is_ok())
+            .unwrap_or_else(|| env::temp_dir().join(ANY_KITTY));
+        Self::around(own, |_, _| true)
+    }
+
+    pub fn address(&self) -> Option<PathBuf> {
+        let own = self.present.iter().find(|kitty| kitty.path() == self.own);
+        own.or(self.present.first())
+            .map(|kitty| kitty.path().to_owned())
+    }
+
+    fn around(own: PathBuf, is_wanted: impl Fn(&Path, &Path) -> bool) -> Result<Self> {
+        let mut kitties = Self {
             arrivals: inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)
                 .map_err(|error| Error::Kitty(error.into()))?,
             arriving: Vec::new(),
@@ -104,13 +123,15 @@ impl Kitties {
             refusing: Vec::new(),
             current: None,
             requests: 0,
-            own: Self::own_address()?,
+            own,
         };
-        others.look_around();
-        others.arriving.retain(|arrival| arrival.path != others.own);
-        others.greet_arriving();
-        others.arriving.clear();
-        Ok(others)
+        kitties.look_around();
+        kitties
+            .arriving
+            .retain(|arrival| is_wanted(&kitties.own, &arrival.path));
+        kitties.greet_arriving();
+        kitties.arriving.clear();
+        Ok(kitties)
     }
 
     pub fn is_empty(&self) -> bool {

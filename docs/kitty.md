@@ -36,9 +36,8 @@ While Kitty is open, one background process keeps a video moving in every Kitty 
 - If the file was moved or deleted, or its drive is not mounted yet, the wallpaper stays as it was and the reason is in `~/.local/share/cimate/player.log`. It is tried again when `config.toml` is changed, or when Kitty is opened after all its windows were closed.
 - A file whose name is not valid UTF-8 or contains a line break is not remembered.
 - `cimate.sh` holds the path of the program that ran `cimate init`, and the values of `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` if they were set. Run `cimate init` again after changing one of these.
+- `cimate off` ends it and removes the wallpaper from every Kitty, without changing a setting. It is not started again until `cimate on` or the next `cimate convert`. `cimate.conf` still names the wallpaper, so a Kitty opened meanwhile may show it for a moment.
 - It needs a Kitty that was started after the first `cimate init`. Without one, a still image is drawn once and nothing stays behind, and a video is refused.
-
-What it costs is in [benchmark.md](benchmark.md#the-background-process).
 
 ## Troubleshooting
 
@@ -61,5 +60,5 @@ What it costs is in [benchmark.md](benchmark.md#the-background-process).
 ## Uninstall
 
 1. Remove `include cimate.conf` from `kitty.conf`, delete `cimate.conf` and `cimate.sh` next to it, and restart Kitty.
-2. Run `pkill cimate` to end the background process. Delete `~/.local/bin/cimate`, or run `cargo uninstall cimate` if it was built from source.
+2. Run `cimate off` to end the background process. Delete `~/.local/bin/cimate`, or run `cargo uninstall cimate` if it was built from source.
 3. Delete `~/.config/cimate`, `~/.local/share/cimate` and `~/.cache/cimate`. The installer may have added a line that loads `~/.config/cimate/env.sh` to `~/.profile`, `~/.bashrc`, `~/.bash_profile` or `~/.zshrc`, and a file `~/.config/fish/conf.d/cimate.env.fish`; remove those too.

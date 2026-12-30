@@ -3,33 +3,23 @@
 [![Release](https://img.shields.io/github/v/release/Rakhulsr/cimate)](https://github.com/Rakhulsr/cimate/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/Rakhulsr/cimate)](LICENSE)
 
-Turn an image or a video into an ASCII art background for the [Kitty](https://sw.kovidgoyal.net/kitty/) terminal. The shell stays usable in front of it.
+`cimate` draws an image or a video in ASCII characters and sets it as the background of the [Kitty](https://sw.kovidgoyal.net/kitty/) terminal.
 
 ![A Kitty window with The Great Wave drawn in ASCII characters behind the shell](docs/images/still.webp)
 
-- Draws images, videos, animated GIF and animated WebP with ASCII characters, one color per character
-- Has four built-in themes, and a commented file to change every part of them
-- Changes the wallpaper as soon as you save that file, in every open Kitty
-- Runs only while Kitty is open: it ends with the last window and brings the wallpaper back with the next one, videos included
-- Is one static binary, and uses no processor time while a still image is shown
-
-[Requirements](#requirements) | [Install](#install) | [Quick start](#quick-start) | [Themes and settings](#themes-and-settings) | [Moving wallpapers](#moving-wallpapers) | [Troubleshooting](#troubleshooting) | [Documentation](#documentation)
-
-## Requirements
-
-- Linux on x86_64 or ARM64
-- [Kitty](https://sw.kovidgoyal.net/kitty/), tested with version 0.51.1
-- [ffmpeg](https://ffmpeg.org), only for videos
+[Install](#install) | [Quick start](#quick-start) | [Commands](#commands) | [Settings](#settings) | [Videos](#videos) | [Troubleshooting](#troubleshooting)
 
 ## Install
+
+You need Linux on x86_64 or ARM64 and Kitty (tested with 0.51.1). Videos also need [ffmpeg](https://ffmpeg.org).
 
 ```sh
 curl -LsSf https://github.com/Rakhulsr/cimate/releases/latest/download/cimate-installer.sh | sh
 ```
 
-This puts `cimate` in `~/.local/bin`. Open a new terminal if the command is not found. Run it again to update. The binaries and their checksums are also on the [releases page](https://github.com/Rakhulsr/cimate/releases/latest).
+The installer puts `cimate` in `~/.local/bin`. Run it again to update. The [releases page](https://github.com/Rakhulsr/cimate/releases/latest) has the binaries and their checksums.
 
-To build from source instead, with Rust 1.88 or newer:
+To build from source, use Rust 1.88 or newer:
 
 ```sh
 cargo install --locked --git https://github.com/Rakhulsr/cimate
@@ -37,25 +27,41 @@ cargo install --locked --git https://github.com/Rakhulsr/cimate
 
 ## Quick start
 
-1. Choose the settings and set up Kitty. This adds one line to `kitty.conf` and keeps a copy of the original; [these are the changes](docs/kitty.md#what-cimate-init-changes).
-
-   ```sh
-   cimate init
-   ```
-
-2. Close every Kitty window and open it again. This is only needed the first time.
-
+1. Run `cimate init`. It asks for the settings and adds one line to `kitty.conf`, after making a copy of the file. [docs/kitty.md](docs/kitty.md#what-cimate-init-changes) lists the changes.
+2. Close every Kitty window and open Kitty again. You do this once.
 3. Set a wallpaper:
 
    ```sh
    cimate convert picture.jpg
    ```
 
-PNG, JPEG, WebP, BMP, TIFF, GIF, ICO, TGA, PNM and QOI images work, and every video that `ffmpeg` reads.
+## Commands
 
-## Themes and settings
+| Command | What it does |
+|:--|:--|
+| `cimate init` | asks for the settings and sets up Kitty |
+| `cimate convert <file>` | sets an image or a video as the wallpaper |
+| `cimate off` | removes the wallpaper and ends the background process |
+| `cimate on` | shows the last wallpaper again |
+| `cimate config` | prints the current settings |
+| `cimate config brightness 30` | sets the brightness, 0 to 100, default 15 |
+| `cimate config size 2560x1440` | sets the size of the wallpaper, default 1920x1080 |
+| `cimate config fps 5` | sets the frames per second of a video, 1 to 30, default 10 |
 
-Set `theme` in `~/.config/cimate/config.toml` and save the file. The wallpaper on screen changes at once.
+`convert` reads PNG, JPEG, WebP, BMP, TIFF, GIF, ICO, TGA, PNM, QOI and the videos that `ffmpeg` can decode.
+
+`cimate off` lasts until you run `cimate on` or `cimate convert`, also after a restart of the computer. It changes no settings.
+
+## Settings
+
+The settings are in `~/.config/cimate/config.toml`. Save the file and `cimate` redraws the wallpaper in the open Kitty windows.
+
+```toml
+theme = "airy"
+
+[color]
+brightness = 30
+```
 
 | `default` | `airy` |
 |:-:|:-:|
@@ -63,20 +69,9 @@ Set `theme` in `~/.config/cimate/config.toml` and save the file. The wallpaper o
 | **`chunky`** | **`mono`** |
 | ![Large characters](docs/images/theme-chunky.png) | ![Green characters](docs/images/theme-mono.png) |
 
-Characters, colors, contrast, layout and speed can be changed in the same file. Every setting is described in [docs/config.md](docs/config.md).
+These pictures are brighter than the default, which is low to keep text readable. [docs/config.md](docs/config.md) describes the themes and every setting.
 
-Three of them also have a command:
-
-```sh
-cimate config                    # show the current values
-cimate config brightness 30      # 0 to 100, default 15
-cimate config size 2560x1440     # best the resolution of the screen
-cimate config fps 5              # moving wallpapers, default 10
-```
-
-The default brightness is low so that text stays easy to read. The pictures on this page are brighter than that.
-
-## Moving wallpapers
+## Videos
 
 ```sh
 cimate convert video.mp4
@@ -84,30 +79,26 @@ cimate convert video.mp4
 
 ![A video playing in ASCII characters behind the shell](docs/images/moving.webp)
 
-The video plays in a loop in every open Kitty. Its frames are drawn once and then replayed from a cache, so `ffmpeg` does not keep running. To stop it, convert a still image. The limits are in [docs/config.md](docs/config.md#moving-wallpapers), the cost in processor time and memory in [docs/benchmark.md](docs/benchmark.md#moving-wallpapers).
+Videos, animated GIF and animated WebP play in a loop. `cimate` stores the frames of the first round and replays them, so `ffmpeg` stops after that round. Long videos can exceed the 256 MB limit of the cache; [docs/config.md](docs/config.md#moving-wallpapers) explains what happens then.
+
+One background process serves all Kitty windows. It ends with the last window and starts again when you open Kitty.
 
 ## Troubleshooting
 
 | Problem | What to do |
 |:--|:--|
 | `cannot reach Kitty`, or `Kitty did not accept it` | Run `cimate init`, close every Kitty window and open it again |
-| Saving `config.toml` changes nothing | Read `~/.local/share/cimate/player.log`. If it is empty, run `cimate convert` again |
-| A video does not move after Kitty was closed or the computer restarted | Run `cimate init` once with the current version, close every Kitty window and open it again |
+| Saving `config.toml` changes nothing | Run `cimate on` if you turned it off. Otherwise read `~/.local/share/cimate/player.log`; if it is empty, run `cimate convert` again |
+| A video does not move after you reopen Kitty | Run `cimate init` with the current version, close every Kitty window and open it again |
 
-More is in [docs/kitty.md](docs/kitty.md#troubleshooting). If that does not help, [open an issue](https://github.com/Rakhulsr/cimate/issues) with the output of `cimate --version` and `kitty --version`.
-
-## Documentation
-
-- [Configuration](docs/config.md): every setting, themes, moving wallpapers
-- [Kitty](docs/kitty.md): what `cimate init` changes, the background process, troubleshooting, [uninstall](docs/kitty.md#uninstall)
-- [Benchmark](docs/benchmark.md): time, memory and the effect on Kitty
+[docs/kitty.md](docs/kitty.md#troubleshooting) covers more problems, the background process and how to [uninstall](docs/kitty.md#uninstall). If you are still stuck, [open an issue](https://github.com/Rakhulsr/cimate/issues) with the output of `cimate --version` and `kitty --version`.
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) describes how to work on the code.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
 
 ## License
 
-`cimate` is released under the [MIT License](LICENSE). The shapes of the characters come from JetBrains Mono, under the [SIL Open Font License](src/ascii/OFL.txt).
+`cimate` uses the [MIT License](LICENSE). The character shapes come from JetBrains Mono, under the [SIL Open Font License](src/ascii/OFL.txt).
 
-The still pictures show *The Great Wave off Kanagawa* by Hokusai, [in the public domain](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg). The clip under [Moving wallpapers](#moving-wallpapers) belongs to its owners and is not covered by the license of this project.
+The still pictures show *The Great Wave off Kanagawa* by Hokusai, [in the public domain](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg). The video clip belongs to its owners and is not covered by this license.
