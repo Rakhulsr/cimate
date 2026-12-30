@@ -10,7 +10,11 @@ use rustix::{
 
 use crate::{
     Error, Result,
-    config::{self, Brightness, Change, Config, FrameRate, source::Directories},
+    config::{
+        self, Brightness, Change, Config, FrameRate,
+        setup::{Answers, Questions},
+        source::Directories,
+    },
     decoder::{self, Source},
     player,
     state::State,
@@ -18,21 +22,35 @@ use crate::{
     wallpaper::{self, Size, data_directory},
 };
 
-pub fn init() -> Result<PathBuf> {
-    let directory = kitty::config_directory()?;
-    kitty::init(&directory, &wallpaper::default_path()?)?;
-    Ok(directory)
+pub struct Installed {
+    pub settings: PathBuf,
+    pub kitty: PathBuf,
+}
+
+pub fn questions() -> Result<Questions> {
+    Questions::load(&Directories::find()?)
+}
+
+pub fn init(answers: Option<Answers>) -> Result<Installed> {
+    let directories = Directories::find()?;
+    let kitty = kitty::config_directory()?;
+    let wallpaper = wallpaper::default_path()?;
+    let _turn = wait_for_other_commands()?;
+    config::migrate(&directories)?;
+    let settings = Answers::save(answers, &directories)?;
+    kitty::init(&kitty, &wallpaper)?;
+    Ok(Installed { settings, kitty })
 }
 
 pub fn convert(image_path: &Path) -> Result<()> {
     let directories = Directories::find()?;
     if player::is_background_process() {
-        return player::play(image_path, &Config::load(&directories)?);
+        return player::play(image_path, &directories);
     }
     let _turn = wait_for_other_commands()?;
     config::migrate(&directories)?;
     let image = path::absolute(image_path).map_err(|source| Error::access(image_path, source))?;
-    let drawn = draw(image_path, &Config::load(&directories)?)?;
+    let drawn = draw(image_path, Config::load(&directories)?)?;
     let state = State {
         image: Some(image.clone()),
     };
@@ -59,13 +77,6 @@ pub fn settings() -> Result<Settings> {
     })
 }
 
-pub fn export_config() -> Result<PathBuf> {
-    let directories = Directories::find()?;
-    config::migrate(&directories)?;
-    directories.export()?;
-    Ok(directories.user_config())
-}
-
 pub fn set_brightness(brightness: Brightness) -> Result<()> {
     change(Change::Brightness(brightness))
 }
@@ -83,13 +94,17 @@ fn change(change: Change) -> Result<()> {
     let _turn = wait_for_other_commands()?;
     config::migrate(&directories)?;
     change.save(&directories)?;
-    match State::load()?.image {
-        Some(image) => present(&draw(&image, &Config::load(&directories)?)?, &image),
-        None => Ok(()),
+    let Some(image) = State::load()?.image else {
+        return Ok(());
+    };
+    let config = Config::load(&directories)?;
+    if !Kitties::can_reach_own() && player::is_running()? {
+        return Ok(());
     }
+    present(&draw(&image, config)?, &image)
 }
 
-fn wait_for_other_commands() -> Result<File> {
+pub(crate) fn wait_for_other_commands() -> Result<File> {
     let directory = data_directory()?;
     let path = directory.join("command.lock");
     fs::create_dir_all(&directory)
@@ -103,36 +118,36 @@ fn wait_for_other_commands() -> Result<File> {
 
 struct Drawn {
     wallpaper: PathBuf,
+    config: Config,
     moves: bool,
 }
 
-fn draw(image_path: &Path, config: &Config) -> Result<Drawn> {
+fn draw(image_path: &Path, config: Config) -> Result<Drawn> {
     let wallpaper = wallpaper::default_path()?;
-    let moving = config.while_moving();
-    let (picture, moves) = match decoder::open(image_path, &moving)? {
-        Source::Still(picture) => {
-            player::stop()?;
-            (wallpaper::render(picture, config), false)
-        }
-        Source::Moving(mut frames) => {
-            Kitties::own_address()?;
-            let first = frames.next()?.ok_or_else(|| Error::NoFrames {
-                path: image_path.to_owned(),
-            })?;
-            player::stop()?;
-            (wallpaper::render(first.image, &moving), true)
-        }
-    };
+    let source = decoder::open(image_path, &config.while_moving())?;
+    if matches!(source, Source::Moving(_)) {
+        Kitties::own_address()?;
+    }
+    let (picture, moves) = wallpaper::compose(source, image_path, &config)?;
+    player::stop()?;
     wallpaper::save(&picture, &wallpaper)?;
-    Ok(Drawn { wallpaper, moves })
+    Ok(Drawn {
+        wallpaper,
+        config,
+        moves,
+    })
 }
 
 fn present(drawn: &Drawn, image_path: &Path) -> Result<()> {
-    kitty::set_background(&drawn.wallpaper)?;
+    let is_shown = kitty::set_background(&drawn.wallpaper);
     if drawn.moves {
-        player::launch(image_path)?;
-    } else {
-        let _ = kitty::share_background(&drawn.wallpaper);
+        is_shown?;
+        return player::launch(image_path, &drawn.config, true);
     }
-    Ok(())
+    let _ = kitty::share_background(&drawn.wallpaper);
+    if Kitties::can_reach_own() {
+        // Without this process only applying later saves is lost.
+        let _ = player::launch(image_path, &drawn.config, false);
+    }
+    is_shown
 }

@@ -1,4 +1,6 @@
+pub mod setup;
 pub mod source;
+pub mod watch;
 
 use std::{
     env,
@@ -11,10 +13,10 @@ use std::{
 };
 
 use serde::Deserialize;
-use toml_edit::{DocumentMut, Item, TomlError, Value};
+use toml_edit::{DocumentMut, Item, TableLike, TomlError, Value};
 
 use crate::{
-    Error, Result,
+    Error, Result, file,
     state::State,
     theme::{Animation, Ascii, Coloring, Layout, Theme, builtin::BuiltIn},
     wallpaper::Size,
@@ -185,6 +187,7 @@ fn overlay(theme: &mut DocumentMut, own: &DocumentMut) {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Change {
+    Theme(BuiltIn),
     Brightness(Brightness),
     Size(Size),
     FrameRate(FrameRate),
@@ -204,26 +207,33 @@ impl Change {
 
     fn apply(self, document: &mut DocumentMut) {
         let (section, key, value) = match self {
+            Self::Theme(theme) => (None, "theme", Value::from(theme.to_string())),
             Self::Brightness(brightness) => (
-                "color",
+                Some("color"),
                 "brightness",
                 Value::from(i64::from(brightness.percent())),
             ),
-            Self::Size(size) => ("wallpaper", "size", Value::from(size.to_string())),
-            Self::FrameRate(rate) => ("wallpaper", "fps", Value::from(i64::from(rate.0))),
+            Self::Size(size) => (Some("wallpaper"), "size", Value::from(size.to_string())),
+            Self::FrameRate(rate) => (Some("wallpaper"), "fps", Value::from(i64::from(rate.0))),
         };
-        let section = document.entry(section).or_insert_with(toml_edit::table);
-        let Some(section) = section.as_table_like_mut() else {
-            return;
+        let table: &mut dyn TableLike = match section {
+            Some(name) => {
+                let section = document.entry(name).or_insert_with(toml_edit::table);
+                let Some(section) = section.as_table_like_mut() else {
+                    return;
+                };
+                section
+            }
+            None => document.as_table_mut(),
         };
-        match section.get_mut(key).and_then(Item::as_value_mut) {
+        match table.get_mut(key).and_then(Item::as_value_mut) {
             Some(old) => {
                 let decor = old.decor().clone();
                 *old = value;
                 *old.decor_mut() = decor;
             }
             None => {
-                section.insert(key, Item::Value(value));
+                table.insert(key, Item::Value(value));
             }
         }
     }
@@ -237,15 +247,28 @@ fn open(path: &Path, text: &str) -> Result<DocumentMut> {
 fn write(path: &Path, document: &DocumentMut) -> Result<()> {
     path.parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(path, document.to_string()))
+        .and_then(|()| file::write(path, document.to_string()))
         .map_err(|source| Error::access(path, source))
 }
 
 pub fn migrate(directories: &Directories) -> Result<()> {
+    let Some((document, state)) = old_settings(directories)? else {
+        return Ok(());
+    };
+    let old = directories.user().join("config");
+    state.save()?;
+    write(&directories.user_config(), &document)?;
+    match fs::rename(&old, directories.user().join("config.bak")) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(Error::access(&old, error)),
+        _ => Ok(()),
+    }
+}
+
+fn old_settings(directories: &Directories) -> Result<Option<(DocumentMut, State)>> {
     let old = directories.user().join("config");
     let new = directories.user_config();
     if !old.is_file() || new.exists() {
-        return Ok(());
+        return Ok(None);
     }
     let text = fs::read_to_string(&old).map_err(|source| Error::access(&old, source))?;
     let mut document = open(&new, TEMPLATE)?;
@@ -265,12 +288,7 @@ pub fn migrate(directories: &Directories) -> Result<()> {
         };
         change.apply(&mut document);
     }
-    state.save()?;
-    write(&new, &document)?;
-    match fs::rename(&old, directories.user().join("config.bak")) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(Error::access(&old, error)),
-        _ => Ok(()),
-    }
+    Ok(Some((document, state)))
 }
 
 pub(crate) fn base_directory(variable: &str, under_home: &str) -> Result<PathBuf> {
@@ -385,6 +403,20 @@ mod tests {
             after(Change::FrameRate("24".parse().unwrap()), text),
             text.replace("fps = 5", "fps = 24")
         );
+        let themed = "theme = \"airy\" # look\n[ascii]\nspacing = 2\n";
+        assert_eq!(
+            after(Change::Theme(BuiltIn::Mono), themed),
+            themed.replace("airy", "mono")
+        );
+    }
+
+    #[test]
+    fn a_missing_theme_is_added_outside_every_table() {
+        let text = "# mine\n[color]\nbrightness = 20\n";
+        let changed = after(Change::Theme(BuiltIn::Chunky), text);
+        assert_eq!(changed, format!("theme = \"chunky\"\n{text}"));
+        let settings: Settings = source::parse(Path::new("config.toml"), &changed).unwrap();
+        assert_eq!(settings.theme, BuiltIn::Chunky);
     }
 
     #[test]

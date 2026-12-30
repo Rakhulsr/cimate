@@ -2,13 +2,20 @@
 
 ## Settings
 
-Everything works without a file. To change more than the three settings below, write the file once and edit it:
+Everything works without a file. `cimate init` asks for the theme, the wallpaper size, the fps and the brightness, writes `config.toml` with a comment for every value and sets up Kitty:
 
 ```
-cimate config init                 # writes config.toml, keeps an existing one
+$ cimate init
+? Theme
+> default - small characters in the colors of the image (recommended)
+  airy - room between the characters
+  chunky - large characters
+  mono - one color, green
 ```
 
-It is `$XDG_CONFIG_HOME/cimate/config.toml`, `~/.config/cimate/config.toml` by default. Edits apply the next time a wallpaper is drawn. Every line may be left out; a misspelled name or a value outside its range is an error that names the line, and the wallpaper stays as it was.
+Up, down and enter choose; Esc or Ctrl+C leaves every file as it was. It can be run again at any time: the current values are preselected, and only the answers that differ are written. Without a terminal it asks nothing and keeps the settings, or uses the defaults.
+
+To change more than that, edit the file. It is `$XDG_CONFIG_HOME/cimate/config.toml`, `~/.config/cimate/config.toml` by default. Saving it applies it, see [Saving the file](#saving-the-file). Every line may be left out; a misspelled name or a value outside its range is an error that names the line, and the wallpaper stays as it was.
 
 Three settings can also be changed from the shell, which changes that one value in `config.toml` and redraws the last image right away in every open Kitty:
 
@@ -18,6 +25,15 @@ cimate config brightness 30
 cimate config size 2560x1440
 cimate config fps 5
 ```
+
+### Saving the file
+
+After `cimate convert`, a background process watches `config.toml`. Save the file in any editor and the wallpaper changes in every open Kitty, without converting again. A save that changes no value does nothing.
+
+- It needs a Kitty that was started after `cimate init`. Without one, a still image is drawn once and nothing stays behind.
+- It sleeps between saves and uses no processor time.
+- It ends with the computer. It starts again with the next `cimate convert`, or `cimate config` with a value.
+- If a save cannot be applied, the wallpaper stays as it was and the reason is in `~/.local/share/cimate/player.log`.
 
 | Name | Allowed values | Default | What it does |
 |:--|:--|:--|:--|
@@ -64,7 +80,7 @@ spacing = 5
 | `chunky` | `pixel_size = 3` |
 | `mono` | `charset = "detailed"`, `mode = "mono"`, `tint = "#33FF99"`, `contrast = 1.2` |
 
-A value written in `config.toml` replaces the one of the theme, so the example is `airy` with a spacing of 5. In the file from `cimate config init` those values are commented out; remove the `# ` before a line to use it.
+A value written in `config.toml` replaces the one of the theme, so the example is `airy` with a spacing of 5. In the file written by `cimate init` those values are commented out; remove the `# ` before a line to use it.
 
 A `config.toml` in the folder of the `cimate` program is used instead of the one in `~/.config/cimate`.
 
@@ -87,7 +103,7 @@ A video, animated GIF or animated WebP is drawn frame by frame by one background
 - It shows at most `fps` frames per second, at `size` but no larger than `1280x720`. The other settings apply as usual.
 - It moves in every open Kitty, also in one opened later or started separately. A Kitty that was started before the first `cimate init` has to be restarted.
 - While no Kitty is open the process sleeps: it draws nothing and uses no processor time. It continues when a Kitty is opened.
-- It ends when `cimate convert` is given another file, and with the computer. After a restart a new Kitty shows the first frame until `cimate convert` is run again.
+- It is replaced when `cimate convert` is given another file, and ends with the computer. After a restart a new Kitty shows the first frame until `cimate convert` is run again.
 - If it stops on its own, the reason is in `~/.local/share/cimate/player.log`.
 
 The first round is drawn while it plays and stored in `$XDG_CACHE_HOME/cimate`, `~/.cache/cimate` by default. After that `ffmpeg` ends and the stored frames are shown again and again, which costs far less. They are also used the next time the same file is converted with the same settings.
@@ -100,9 +116,11 @@ What it costs is in [benchmark.md](benchmark.md#moving-wallpapers).
 
 The font and the position of the image.
 
-## What `cimate init` changes in Kitty
+## What `cimate init` changes
 
-It works in `$KITTY_CONFIG_DIRECTORY`, or `~/.config/kitty` by default:
+It writes `config.toml`, the one beside the program if there is one, and moves settings of version 0.2.0 into it. A file that would stay the same is not written. `init` draws nothing itself; a running background process applies what it wrote.
+
+For Kitty it works in `$KITTY_CONFIG_DIRECTORY`, or `~/.config/kitty` by default:
 
 - writes `cimate.conf`, replacing an earlier one if it differs;
 - adds `include cimate.conf` to `kitty.conf` if it is not there, after copying the original to `kitty.conf.cimate-bak`.
@@ -111,7 +129,7 @@ It works in `$KITTY_CONFIG_DIRECTORY`, or `~/.config/kitty` by default:
 |:--|:--|
 | `allow_remote_control password` | lets `cimate` talk to Kitty |
 | `remote_control_password "" set-background-image` | limits that to changing the background image |
-| `listen_on unix:cimate` | the socket through which a moving wallpaper reaches Kitty, with the same limit; read by Kitty only when it starts |
+| `listen_on unix:cimate` | the socket through which the background process reaches Kitty, with the same limit; read by Kitty only when it starts |
 | `background_image <wallpaper>` | shows the wallpaper in new windows |
 | `background_image_layout cscaled` | covers the window without distortion |
 | `background_image_linear yes` | keeps the glyphs smooth when scaled |
@@ -125,5 +143,5 @@ Because the include is the last line, these values replace earlier ones. If you 
 ## Uninstall
 
 1. Remove `include cimate.conf` from `kitty.conf`, delete `cimate.conf` next to it, and restart Kitty.
-2. Run `pkill cimate` to end a moving wallpaper. Delete `~/.local/bin/cimate`, or run `cargo uninstall cimate` if it was built from source.
+2. Run `pkill cimate` to end the background process. Delete `~/.local/bin/cimate`, or run `cargo uninstall cimate` if it was built from source.
 3. Delete `~/.config/cimate`, `~/.local/share/cimate` and `~/.cache/cimate`. The installer may have added a line that loads `~/.config/cimate/env.sh` to `~/.profile`, `~/.bashrc`, `~/.bash_profile` or `~/.zshrc`, and a file `~/.config/fish/conf.d/cimate.env.fish`; remove those too.

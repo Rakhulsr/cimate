@@ -4,7 +4,7 @@ use std::{
     fs, io,
     mem::MaybeUninit,
     os::{
-        fd::OwnedFd,
+        fd::{BorrowedFd, OwnedFd},
         unix::{
             ffi::{OsStrExt, OsStringExt},
             fs::{FileTypeExt, MetadataExt},
@@ -49,6 +49,10 @@ impl Kitties {
         env::var_os("KITTY_LISTEN_ON")
             .and_then(parse_address)
             .ok_or(Error::NoKittySocket)
+    }
+
+    pub fn can_reach_own() -> bool {
+        Self::own_address().is_ok_and(|own| Socket::connect(&own).is_ok())
     }
 
     pub fn meet() -> Result<Self> {
@@ -102,14 +106,26 @@ impl Kitties {
 
     pub fn show_and_keep(&mut self, png: &[u8]) -> Result<()> {
         self.offer(png, Scope::OpenAndNewWindows)?;
+        self.await_answers()?;
+        self.present.retain(|kitty| !kitty.is_awaited());
+        Ok(())
+    }
+
+    pub fn keep(&mut self, png: &[u8]) -> Result<()> {
+        self.offer(png, Scope::OpenAndNewWindows)?;
+        self.await_answers()?;
+        self.present.iter_mut().for_each(Socket::stop_awaiting);
+        Ok(())
+    }
+
+    fn await_answers(&mut self) -> Result<()> {
         while self.present.iter().any(Socket::is_awaited) {
             let start = Instant::now();
-            self.serve(Some(SILENCE))?;
+            self.serve(Some(SILENCE), None)?;
             if start.elapsed() >= SILENCE {
                 break;
             }
         }
-        self.present.retain(|kitty| !kitty.is_awaited());
         Ok(())
     }
 
@@ -129,39 +145,54 @@ impl Kitties {
             .iter()
             .any(|kitty| kitty.path() == self.own && !kitty.has_answered())
         {
-            self.serve(None)?;
+            self.serve(None, None)?;
         }
         Ok(())
     }
 
-    pub fn wait_for_company(&mut self) -> Result<()> {
+    pub fn wait_for_company(&mut self, watched: Option<BorrowedFd<'_>>) -> Result<bool> {
         while self.is_empty() {
-            self.serve(None)?;
+            if self.serve(None, watched)? {
+                return Ok(true);
+            }
         }
+        Ok(false)
+    }
+
+    pub fn serve_until_news(&mut self, watched: BorrowedFd<'_>) -> Result<()> {
+        while !self.serve(None, Some(watched))? {}
         Ok(())
     }
 
-    pub fn serve_until(&mut self, due: Instant) -> Result<()> {
+    pub fn serve_until(&mut self, due: Instant, watched: BorrowedFd<'_>) -> Result<bool> {
         loop {
             let is_anyone_awaited = self.present.iter().any(Socket::is_awaited);
             let end = if is_anyone_awaited { due + GRACE } else { due };
             let left = end.saturating_duration_since(Instant::now());
-            self.serve(Some(left))?;
+            if self.serve(Some(left), Some(watched))? {
+                return Ok(true);
+            }
             if left.is_zero() || self.is_empty() {
                 break;
             }
         }
         self.present.iter_mut().for_each(Socket::stop_awaiting);
-        Ok(())
+        Ok(false)
     }
 
-    fn serve(&mut self, patience: Option<Duration>) -> Result<()> {
+    fn serve(
+        &mut self,
+        patience: Option<Duration>,
+        watched: Option<BorrowedFd<'_>>,
+    ) -> Result<bool> {
         let patience = if self.arriving.is_empty() {
             patience
         } else {
             Some(patience.map_or(KNOCKING_INTERVAL, |left| left.min(KNOCKING_INTERVAL)))
         };
-        let ready = self.wait_for_events(patience).map_err(Error::Kitty)?;
+        let ready = self
+            .wait_for_events(patience, watched)
+            .map_err(Error::Kitty)?;
         let mut ready = ready.into_iter();
         if ready.next() == Some(true) && self.is_news_about_kitty().map_err(Error::Kitty)? {
             self.look_around();
@@ -182,11 +213,16 @@ impl Kitties {
                 }
             }
         });
+        let has_news = ready.next() == Some(true);
         self.greet_arriving();
-        refusal.map_or(Ok(()), |reply| Err(Error::FrameRefused { reply }))
+        refusal.map_or(Ok(has_news), |reply| Err(Error::FrameRefused { reply }))
     }
 
-    fn wait_for_events(&self, patience: Option<Duration>) -> io::Result<Vec<bool>> {
+    fn wait_for_events(
+        &self,
+        patience: Option<Duration>,
+        watched: Option<BorrowedFd<'_>>,
+    ) -> io::Result<Vec<bool>> {
         let mut events = vec![PollFd::new(&self.arrivals, PollFlags::IN)];
         events.extend(self.present.iter().map(|kitty| {
             let writable = if kitty.has_more_to_send() {
@@ -196,6 +232,7 @@ impl Kitties {
             };
             PollFd::new(kitty, PollFlags::IN | writable)
         }));
+        events.extend(watched.map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN)));
         let patience = patience
             .map(Timespec::try_from)
             .transpose()

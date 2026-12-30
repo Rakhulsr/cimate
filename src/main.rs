@@ -1,4 +1,5 @@
 mod cli;
+mod prompt;
 
 use std::io::{self, Write};
 
@@ -13,11 +14,21 @@ fn main() -> anyhow::Result<()> {
 
 fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Init => writeln!(
-            io::stdout(),
-            "Kitty is set up in {}. Close every Kitty window, open it again, then run `cimate convert <IMAGE_PATH>`.",
-            commands::init()?.display()
-        )?,
+        Command::Init => {
+            let questions = commands::questions()?;
+            let answers = if prompt::can_ask() {
+                Some(prompt::ask(questions)?)
+            } else {
+                None
+            };
+            let installed = commands::init(answers)?;
+            writeln!(
+                io::stdout(),
+                "Settings are in {}\nKitty is set up in {}\nThe first time, close every Kitty window, open it again, then run `cimate convert <IMAGE_PATH>`.\nAfter that, saving config.toml changes the wallpaper.",
+                installed.settings.display(),
+                installed.kitty.display()
+            )?;
+        }
         Command::Convert { image_path } => commands::convert(&image_path)?,
         Command::Config { setting: None } => {
             let config = commands::settings()?;
@@ -29,9 +40,6 @@ fn run(command: Command) -> anyhow::Result<()> {
                 writeln!(stdout, "image {}", image.display())?;
             }
         }
-        Command::Config {
-            setting: Some(Setting::Init),
-        } => writeln!(io::stdout(), "{}", commands::export_config()?.display())?,
         Command::Config {
             setting: Some(Setting::Brightness { percent }),
         } => commands::set_brightness(percent)?,

@@ -1,15 +1,15 @@
 use std::{
     fmt::{self, Display},
     fs,
+    io::{BufWriter, Write},
     num::NonZeroU16,
     path::{Path, PathBuf},
-    process,
     str::FromStr,
 };
 
 use image::{
-    DynamicImage, GenericImageView, ImageBuffer, ImageEncoder, ImageFormat, Pixel, Rgb, RgbImage,
-    Rgba, RgbaImage,
+    DynamicImage, GenericImageView, ImageBuffer, ImageEncoder, ImageFormat, ImageResult, Pixel,
+    Rgb, RgbImage, Rgba, RgbaImage,
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
 use serde::Deserialize;
@@ -21,6 +21,8 @@ use crate::{
         font::{self, CELL_WIDTH},
     },
     config::{Brightness, Config, base_directory},
+    decoder::Source,
+    file,
     theme::{Background, Fit, Theme},
 };
 
@@ -36,6 +38,21 @@ pub struct Size {
 }
 
 impl Size {
+    pub(crate) const COMMON: [Self; 3] = [
+        Self {
+            width: 1920,
+            height: 1080,
+        },
+        Self {
+            width: 2560,
+            height: 1440,
+        },
+        Self {
+            width: 3840,
+            height: 2160,
+        },
+    ];
+
     pub fn while_moving(self) -> Self {
         let (width, height) = (u64::from(self.width), u64::from(self.height));
         let (most_wide, most_tall) = (u64::from(LARGEST_MOVING.0), u64::from(LARGEST_MOVING.1));
@@ -141,6 +158,18 @@ where
     let grid = arrange(&image, config);
     drop(image);
     draw(&grid, config)
+}
+
+pub fn compose(source: Source, path: &Path, config: &Config) -> Result<(DynamicImage, bool)> {
+    Ok(match source {
+        Source::Still(picture) => (render(picture, config), false),
+        Source::Moving(mut frames) => {
+            let first = frames.next()?.ok_or_else(|| Error::NoFrames {
+                path: path.to_owned(),
+            })?;
+            (render(first.image, &config.while_moving()), true)
+        }
+    })
 }
 
 pub fn draw(grid: &AsciiGrid, config: &Config) -> DynamicImage {
@@ -254,7 +283,6 @@ pub fn encode(wallpaper: &DynamicImage, encoding: Encoding) -> Result<Vec<u8>> {
     Ok(png)
 }
 
-// The terminal may read the file at any moment, so it is replaced in one step.
 pub fn save(wallpaper: &DynamicImage, path: &Path) -> Result<()> {
     let write_error = |source| Error::Write {
         path: path.to_owned(),
@@ -263,14 +291,12 @@ pub fn save(wallpaper: &DynamicImage, path: &Path) -> Result<()> {
     if let Some(directory) = path.parent() {
         fs::create_dir_all(directory).map_err(|source| write_error(source.into()))?;
     }
-    let partial = path.with_extension(format!("{}.part", process::id()));
-    let saved = wallpaper
-        .save_with_format(&partial, ImageFormat::Png)
-        .and_then(|()| Ok(fs::rename(&partial, path)?));
-    if saved.is_err() {
-        let _ = fs::remove_file(&partial);
-    }
-    saved.map_err(write_error)
+    file::replace(path, |file| -> ImageResult<()> {
+        let mut writer = BufWriter::new(file);
+        wallpaper.write_to(&mut writer, ImageFormat::Png)?;
+        Ok(writer.flush()?)
+    })
+    .map_err(write_error)
 }
 
 #[cfg(test)]

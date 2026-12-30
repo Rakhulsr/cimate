@@ -1,10 +1,12 @@
 mod film;
 
 use std::{
-    env, fs,
+    env, error, fs,
     fs::File,
     io::{self, Read, Seek, Write},
-    path::Path,
+    iter, mem,
+    os::fd::AsFd,
+    path::{Path, PathBuf},
     process::{self, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -17,21 +19,24 @@ use rustix::{
 };
 
 use crate::{
-    Error, Result,
-    config::Config,
+    Error, Result, commands,
+    config::{Config, source::Directories, watch::Watch},
     decoder::{self, Frame, Moving, Source},
     terminal::kitty::kitties::Kitties,
     wallpaper::{self, Encoding, data_directory},
 };
-use film::{Film, Found, Identity, Recorder, Shelf};
+use film::{Film, Found, Identity, Recorder, Shelf, digest};
 
 const BACKGROUND_PROCESS: &str = "CIMATE_PLAYER";
+const MOVING: &str = "moving";
+const STILL: &str = "still";
+const DRAWN_WITH: &str = "CIMATE_DRAWN_WITH";
 
 pub fn is_background_process() -> bool {
     env::var_os(BACKGROUND_PROCESS).is_some()
 }
 
-pub fn launch(image_path: &Path) -> Result<()> {
+pub fn launch(image_path: &Path, config: &Config, moves: bool) -> Result<()> {
     let log_path = data_directory()?.join("player.log");
     let log_error = |source| Error::access(&log_path, source);
     let log = File::create(&log_path).map_err(log_error)?;
@@ -40,7 +45,8 @@ pub fn launch(image_path: &Path) -> Result<()> {
             Command::new(program)
                 .arg("convert")
                 .arg(image_path)
-                .env(BACKGROUND_PROCESS, "1")
+                .env(BACKGROUND_PROCESS, if moves { MOVING } else { STILL })
+                .env(DRAWN_WITH, digest(config).to_string())
                 .current_dir("/")
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -71,14 +77,39 @@ pub fn stop() -> Result<()> {
     Ok(())
 }
 
-pub fn play(path: &Path, config: &Config) -> Result<()> {
-    let config = &config.while_moving();
+pub fn is_running() -> Result<bool> {
+    let path = Turn::path()?;
+    let is_held = match File::open(&path) {
+        Ok(lock) => is_free(&lock).map(|is_free| !is_free),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    };
+    is_held.map_err(|source| Error::access(&path, source))
+}
+
+pub fn play(path: &Path, directories: &Directories) -> Result<()> {
     let _ = setsid();
     let _turn = Turn::take()?;
+    // Watching comes before loading, so no save falls between the two.
+    let watch = Watch::new(directories.config_paths())
+        .map_err(|source| Error::access(&directories.user_config(), source))?;
+    let mut shown = env::var(DRAWN_WITH).ok().and_then(|text| text.parse().ok());
+    let mut moving = None;
+    if env::var_os(BACKGROUND_PROCESS).is_some_and(|kind| kind == *MOVING) {
+        match Config::load(directories) {
+            Ok(config) => moving = Some(config.while_moving()),
+            Err(_) => shown = None,
+        }
+    }
     Player {
         path,
-        config,
+        directories,
+        watch,
         kitties: Kitties::meet()?,
+        moving,
+        shown,
+        is_checked: false,
+        has_failed: false,
         due: Instant::now(),
         is_announced: false,
     }
@@ -87,61 +118,118 @@ pub fn play(path: &Path, config: &Config) -> Result<()> {
 
 struct Player<'a> {
     path: &'a Path,
-    config: &'a Config,
+    directories: &'a Directories,
+    watch: Watch,
     kitties: Kitties,
+    moving: Option<Config>,
+    shown: Option<u64>,
+    is_checked: bool,
+    has_failed: bool,
     due: Instant,
     is_announced: bool,
 }
 
+enum Streamed {
+    Redrawn,
+    Alone,
+    Recorded(Film),
+}
+
 impl Player<'_> {
     fn run(&mut self) -> Result<()> {
+        if self.moving.is_none() {
+            self.announce();
+            self.is_checked = true;
+            self.apply();
+        }
         let shelf = Shelf::open()?;
-        let mut found = self.find(&shelf);
         loop {
-            self.wait_for_company()?;
+            let Some(config) = self.moving.clone() else {
+                self.rest()?;
+                continue;
+            };
+            match self.animate(&shelf, &config) {
+                Ok(true) => {}
+                Ok(false) if !self.is_announced => return Ok(()),
+                Ok(false) => self.stop_moving(),
+                Err(error) if self.has_failed => {
+                    report(&error);
+                    self.stop_moving();
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    // The next save has to draw even if it brings back the values shown last.
+    fn stop_moving(&mut self) {
+        self.moving = None;
+        self.shown = None;
+    }
+
+    fn rest(&mut self) -> Result<()> {
+        self.kitties.serve_until_news(self.watch.as_fd())?;
+        self.reload()?;
+        Ok(())
+    }
+
+    fn animate(&mut self, shelf: &Shelf, config: &Config) -> Result<bool> {
+        let mut found = self.find(shelf, config);
+        loop {
+            if self.wait_for_company()? {
+                return Ok(true);
+            }
             let recorder = match found {
                 Found::TooLarge => None,
-                Found::Nothing => self.record(&shelf),
+                Found::Nothing => self.record(shelf, config),
                 Found::Film(film) => {
-                    self.replay(film)?;
-                    self.record(&shelf)
+                    if self.replay(film)? {
+                        return Ok(true);
+                    }
+                    self.record(shelf, config)
                 }
             };
-            let Source::Moving(source) = decoder::open(self.path, self.config)? else {
-                return Ok(());
+            let Source::Moving(source) = decoder::open(self.path, config)? else {
+                return Ok(false);
             };
-            found = match self.stream(source, recorder)? {
-                Some(film) => Found::Film(film),
-                None => self.find(&shelf),
+            found = match self.stream(source, config, recorder)? {
+                Streamed::Redrawn => return Ok(true),
+                Streamed::Recorded(film) => Found::Film(film),
+                Streamed::Alone => self.find(shelf, config),
             };
         }
     }
 
-    fn find(&self, shelf: &Shelf) -> Found {
-        self.identity()
+    fn find(&self, shelf: &Shelf, config: &Config) -> Found {
+        self.identity(config)
             .map_or(Found::Nothing, |identity| shelf.find(identity))
     }
 
-    fn record(&self, shelf: &Shelf) -> Option<Recorder> {
-        shelf.record(self.identity()?).ok()
+    fn record(&self, shelf: &Shelf, config: &Config) -> Option<Recorder> {
+        shelf.record(self.identity(config)?).ok()
     }
 
-    fn identity(&self) -> Option<Identity> {
-        Identity::of(self.path, self.config).ok()
+    fn identity(&self, config: &Config) -> Option<Identity> {
+        Identity::of(self.path, config).ok()
     }
 
-    fn stream(&mut self, source: Moving, mut recorder: Option<Recorder>) -> Result<Option<Film>> {
+    fn stream(
+        &mut self,
+        source: Moving,
+        config: &Config,
+        mut recorder: Option<Recorder>,
+    ) -> Result<Streamed> {
         let mut frames = Paced {
             source,
-            interval: self.config.frame_rate.interval(),
+            interval: config.frame_rate.interval(),
         };
         let mut shown = None;
         loop {
             while let Some(Frame { image, delay }) = frames.next()? {
-                let grid = wallpaper::arrange(&image, self.config);
+                let grid = wallpaper::arrange(&image, config);
                 drop(image);
                 if shown.as_ref() != Some(&grid) {
-                    let canvas = wallpaper::draw(&grid, self.config);
+                    let canvas = wallpaper::draw(&grid, config);
                     let encoding = match recorder {
                         Some(_) => Encoding::Small,
                         None => Encoding::Quick,
@@ -153,22 +241,24 @@ impl Player<'_> {
                 } else if let Some(recorder) = &mut recorder {
                     recorder.prolong(delay);
                 }
-                self.wait(delay)?;
+                if self.wait(delay)? {
+                    return Ok(Streamed::Redrawn);
+                }
                 if self.kitties.is_empty() {
-                    return Ok(None);
+                    return Ok(Streamed::Alone);
                 }
             }
             if let Some(recorder) = recorder.take()
-                && self.identity() == Some(recorder.identity())
+                && self.identity(config) == Some(recorder.identity())
                 && let Ok(film) = recorder.finish()
             {
-                return Ok(Some(film));
+                return Ok(Streamed::Recorded(film));
             }
             frames.source.restart()?;
         }
     }
 
-    fn replay(&mut self, mut film: Film) -> Result<()> {
+    fn replay(&mut self, mut film: Film) -> Result<bool> {
         let mut png = Vec::new();
         let mut is_shown = false;
         loop {
@@ -178,11 +268,12 @@ impl Player<'_> {
                         self.show(&png)?;
                         is_shown = true;
                     }
-                    self.wait(delay)?;
-                    self.wait_for_company()?;
+                    if self.wait(delay)? || self.wait_for_company()? {
+                        return Ok(true);
+                    }
                 }
                 Ok(None) if film.rewind().is_ok() => {}
-                _ => return Ok(()),
+                _ => return Ok(false),
             }
         }
     }
@@ -191,24 +282,88 @@ impl Player<'_> {
         self.kitties.show(png)?;
         if !self.is_announced {
             self.kitties.wait_for_own_answer()?;
-            let _ = io::stdout().write_all(b"\n");
-            self.is_announced = true;
+            self.announce();
         }
         Ok(())
     }
 
-    fn wait(&mut self, delay: Duration) -> Result<()> {
+    fn announce(&mut self) {
+        let _ = io::stdout().write_all(b"\n");
+        self.is_announced = true;
+    }
+
+    fn wait(&mut self, delay: Duration) -> Result<bool> {
         self.due = next_due(self.due, delay, Instant::now());
-        self.kitties.serve_until(self.due)
+        if !mem::replace(&mut self.is_checked, true) && self.apply() {
+            return Ok(true);
+        }
+        while self.kitties.serve_until(self.due, self.watch.as_fd())? {
+            if self.reload()? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
-    fn wait_for_company(&mut self) -> Result<()> {
-        if self.kitties.is_empty() {
-            self.kitties.wait_for_company()?;
-            self.due = Instant::now();
+    fn wait_for_company(&mut self) -> Result<bool> {
+        if !self.kitties.is_empty() {
+            return Ok(false);
         }
-        Ok(())
+        // Until the announcement the parent holds the lock that a redraw needs.
+        while self
+            .kitties
+            .wait_for_company(self.is_announced.then(|| self.watch.as_fd()))?
+        {
+            if self.reload()? {
+                return Ok(true);
+            }
+        }
+        self.due = Instant::now();
+        Ok(false)
     }
+
+    fn reload(&mut self) -> Result<bool> {
+        let is_saved = self
+            .watch
+            .has_save()
+            .map_err(|source| Error::access(&self.directories.user_config(), source))?;
+        Ok(is_saved && self.apply())
+    }
+
+    fn apply(&mut self) -> bool {
+        let redrawn = self.redraw();
+        self.has_failed = redrawn.is_err();
+        redrawn.unwrap_or_else(|error| {
+            report(&error);
+            false
+        })
+    }
+
+    fn redraw(&mut self) -> Result<bool> {
+        let _turn = commands::wait_for_other_commands()?;
+        let config = Config::load(self.directories)?;
+        let look = digest(&config);
+        if self.shown == Some(look) {
+            return Ok(false);
+        }
+        let wallpaper = wallpaper::default_path()?;
+        let source = decoder::open(self.path, &config.while_moving())?;
+        let (picture, moves) = wallpaper::compose(source, self.path, &config)?;
+        wallpaper::save(&picture, &wallpaper)?;
+        let png = fs::read(&wallpaper).map_err(|source| Error::access(&wallpaper, source))?;
+        self.kitties.keep(&png)?;
+        self.shown = Some(look);
+        self.moving = moves.then(|| config.while_moving());
+        Ok(true)
+    }
+}
+
+fn report(error: &Error) {
+    let reasons: Vec<String> =
+        iter::successors(Some(error as &dyn error::Error), |reason| reason.source())
+            .map(ToString::to_string)
+            .collect();
+    let _ = writeln!(io::stderr(), "{}", reasons.join(": "));
 }
 
 fn next_due(due: Instant, delay: Duration, now: Instant) -> Instant {
@@ -242,9 +397,12 @@ struct Turn {
 impl Turn {
     const PATIENCE: Duration = Duration::from_secs(5);
 
+    fn path() -> Result<PathBuf> {
+        Ok(data_directory()?.join("player.pid"))
+    }
+
     fn take() -> Result<Self> {
-        let directory = data_directory()?;
-        let path = directory.join("player.pid");
+        let path = Self::path()?;
         Self::take_at(&path).map_err(|source| Error::access(&path, source))
     }
 
@@ -306,7 +464,7 @@ fn end_holder(lock: &mut File, holder: Pid) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::{iter, vec::IntoIter};
+    use std::vec::IntoIter;
 
     use image::RgbaImage;
 

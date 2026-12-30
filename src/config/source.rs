@@ -1,6 +1,6 @@
 use std::{
     env, fs,
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -36,19 +36,20 @@ impl Directories {
         self.user.join(CONFIG_FILE)
     }
 
+    pub fn config_paths(&self) -> impl Iterator<Item = PathBuf> {
+        self.portable
+            .iter()
+            .chain([&self.user])
+            .map(|directory| directory.join(CONFIG_FILE))
+    }
+
     pub fn config(&self) -> Result<Option<(PathBuf, String)>> {
-        for directory in self.portable.iter().chain([&self.user]) {
-            let path = directory.join(CONFIG_FILE);
+        for path in self.config_paths() {
             if let Some(text) = read(&path)? {
                 return Ok(Some((path, text)));
             }
         }
         Ok(None)
-    }
-
-    pub fn export(&self) -> Result<()> {
-        fs::create_dir_all(&self.user).map_err(|source| Error::access(&self.user, source))?;
-        write_if_missing(&self.user_config(), TEMPLATE)
     }
 }
 
@@ -65,18 +66,6 @@ fn read(path: &Path) -> Result<Option<String>> {
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(source) => Err(Error::access(path, source)),
     }
-}
-
-fn write_if_missing(path: &Path, text: &str) -> Result<()> {
-    let mut file = match fs::File::create_new(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(()),
-        Err(source) => return Err(Error::access(path, source)),
-    };
-    file.write_all(text.as_bytes()).map_err(|source| {
-        let _ = fs::remove_file(path);
-        Error::access(path, source)
-    })
 }
 
 #[cfg(test)]

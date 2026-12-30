@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{Error, Result, wallpaper::data_directory};
+use crate::{Error, Result, file, wallpaper::data_directory};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct State {
@@ -25,7 +25,7 @@ impl State {
         let path = path()?;
         path.parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&path, self.to_text()))
+            .and_then(|()| file::write(&path, self.to_text()))
             .map_err(|source| Error::access(&path, source))
     }
 

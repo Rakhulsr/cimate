@@ -220,7 +220,7 @@ fn read_bytes<const COUNT: usize>(input: &mut impl Read) -> io::Result<[u8; COUN
     Ok(bytes)
 }
 
-fn digest(value: impl Hash) -> u64 {
+pub fn digest(value: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
