@@ -120,7 +120,9 @@ impl Watch {
 
     // Editors replace a file by renaming another over it, so folders are watched and not files.
     fn watch_folder_of(&self, path: &Path) -> io::Result<Option<(i32, PathBuf)>> {
-        let flags = WatchFlags::CLOSE_WRITE
+        // Watching a folder again without MASK_ADD makes the kernel miss what happens at that moment.
+        let flags = WatchFlags::MASK_ADD
+            | WatchFlags::CLOSE_WRITE
             | WatchFlags::MOVED_TO
             | WatchFlags::CREATE
             | WatchFlags::MOVE_SELF;
@@ -149,6 +151,7 @@ mod tests {
     use std::{
         fs::File,
         os::{fd::AsRawFd, unix::fs::symlink},
+        thread,
     };
 
     use super::*;
@@ -160,6 +163,38 @@ mod tests {
     fn has_news(watch: &Watch) -> bool {
         let mut events = [PollFd::new(&watch.events, PollFlags::IN)];
         poll(&mut events, Some(&Timespec::default())).unwrap() > 0
+    }
+
+    fn renames_seen(watch: &Watch) -> usize {
+        let mut buffer = [MaybeUninit::uninit(); 4096];
+        let mut news = inotify::Reader::new(&watch.events, &mut buffer);
+        let mut seen = 0;
+        while let Ok(event) = news.next() {
+            seen += usize::from(event.events().contains(ReadFlags::MOVED_TO));
+        }
+        seen
+    }
+
+    #[test]
+    fn a_save_during_another_look_at_the_folders_is_not_lost() {
+        const RENAMES: usize = 8000;
+        let root = tempfile::tempdir().unwrap();
+        let names = [root.path().join("one"), root.path().join("two")];
+        fs::write(&names[0], "").unwrap();
+        let mut watch = watch(&[root.path()]);
+        for _ in 0..20 {
+            thread::scope(|scope| {
+                let saving = scope.spawn(|| {
+                    for turn in 0..RENAMES {
+                        fs::rename(&names[turn % 2], &names[(turn + 1) % 2]).unwrap();
+                    }
+                });
+                while !saving.is_finished() {
+                    watch.look().unwrap();
+                }
+            });
+            assert_eq!(renames_seen(&watch), RENAMES);
+        }
     }
 
     #[test]
