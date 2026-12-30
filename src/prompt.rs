@@ -32,7 +32,6 @@ pub fn ask(questions: Questions) -> anyhow::Result<Answers> {
     })
 }
 
-// `None` asks for a value to be typed.
 fn select<T: Display>(message: &str, question: Question<T>) -> anyhow::Result<Option<T>> {
     let choice = answered(
         Select::new(message, question.choices)

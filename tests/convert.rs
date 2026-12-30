@@ -332,6 +332,7 @@ fn init_writes_its_own_kitty_file_and_includes_it_once() {
             "allow_remote_control password",
             "remote_control_password \"\" set-background-image",
             "listen_on unix:cimate",
+            "geninclude cimate.sh",
             picture.as_str(),
             "background_image_layout cscaled",
             "background_image_linear yes",

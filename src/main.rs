@@ -30,6 +30,7 @@ fn run(command: Command) -> anyhow::Result<()> {
             )?;
         }
         Command::Convert { image_path } => commands::convert(&image_path)?,
+        Command::Resume => commands::resume()?,
         Command::Config { setting: None } => {
             let config = commands::settings()?;
             let mut stdout = io::stdout();

@@ -48,7 +48,6 @@ impl<T> Display for Choice<T> {
 }
 
 impl<T: Copy + Display + PartialEq> Question<T> {
-    // The first of the listed values is the default.
     fn new(listed: &[T], label: impl Fn(T) -> String, current: T) -> Self {
         let mut choices: Vec<Choice<T>> = listed
             .iter()
@@ -82,7 +81,6 @@ impl<T: Copy + Display + PartialEq> Question<T> {
 
 impl Questions {
     pub(crate) fn load(directories: &Directories) -> Result<Self> {
-        // Damaged 0.2.0 settings are reported before anything is asked.
         let old = old_settings(directories)?;
         let (path, text) = match (directories.config()?, old) {
             (Some(found), _) => found,

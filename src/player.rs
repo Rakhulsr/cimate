@@ -36,7 +36,7 @@ pub fn is_background_process() -> bool {
     env::var_os(BACKGROUND_PROCESS).is_some()
 }
 
-pub fn launch(image_path: &Path, config: &Config, moves: bool) -> Result<()> {
+pub fn launch(image_path: &Path, drawn_with: Option<&Config>, moves: bool) -> Result<()> {
     let log_path = data_directory()?.join("player.log");
     let log_error = |source| Error::access(&log_path, source);
     let log = File::create(&log_path).map_err(log_error)?;
@@ -46,7 +46,10 @@ pub fn launch(image_path: &Path, config: &Config, moves: bool) -> Result<()> {
                 .arg("convert")
                 .arg(image_path)
                 .env(BACKGROUND_PROCESS, if moves { MOVING } else { STILL })
-                .env(DRAWN_WITH, digest(config).to_string())
+                .env(
+                    DRAWN_WITH,
+                    drawn_with.map_or_else(String::new, |config| digest(config).to_string()),
+                )
                 .current_dir("/")
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -89,8 +92,7 @@ pub fn is_running() -> Result<bool> {
 
 pub fn play(path: &Path, directories: &Directories) -> Result<()> {
     let _ = setsid();
-    let _turn = Turn::take()?;
-    // Watching comes before loading, so no save falls between the two.
+    let turn = Turn::take()?;
     let watch = Watch::new(directories.config_paths())
         .map_err(|source| Error::access(&directories.user_config(), source))?;
     let mut shown = env::var(DRAWN_WITH).ok().and_then(|text| text.parse().ok());
@@ -101,7 +103,7 @@ pub fn play(path: &Path, directories: &Directories) -> Result<()> {
             Err(_) => shown = None,
         }
     }
-    Player {
+    let command = Player {
         path,
         directories,
         watch,
@@ -113,7 +115,11 @@ pub fn play(path: &Path, directories: &Directories) -> Result<()> {
         due: Instant::now(),
         is_announced: false,
     }
-    .run()
+    .run()?;
+    // A command that finds this process running relies on it, so this lock goes before the other.
+    drop(turn);
+    drop(command);
+    Ok(())
 }
 
 struct Player<'a> {
@@ -130,13 +136,12 @@ struct Player<'a> {
 }
 
 enum Streamed {
-    Redrawn,
-    Alone,
+    Interrupted,
     Recorded(Film),
 }
 
 impl Player<'_> {
-    fn run(&mut self) -> Result<()> {
+    fn run(&mut self) -> Result<Option<File>> {
         if self.moving.is_none() {
             self.announce();
             self.is_checked = true;
@@ -144,13 +149,16 @@ impl Player<'_> {
         }
         let shelf = Shelf::open()?;
         loop {
+            if let Some(command) = self.leave()? {
+                return Ok(Some(command));
+            }
             let Some(config) = self.moving.clone() else {
                 self.rest()?;
                 continue;
             };
             match self.animate(&shelf, &config) {
                 Ok(true) => {}
-                Ok(false) if !self.is_announced => return Ok(()),
+                Ok(false) if !self.is_announced => return Ok(None),
                 Ok(false) => self.stop_moving(),
                 Err(error) if self.has_failed => {
                     report(&error);
@@ -161,10 +169,19 @@ impl Player<'_> {
         }
     }
 
-    // The next save has to draw even if it brings back the values shown last.
     fn stop_moving(&mut self) {
         self.moving = None;
         self.shown = None;
+    }
+
+    fn leave(&mut self) -> Result<Option<File>> {
+        if !self.kitties.is_empty() {
+            return Ok(None);
+        }
+        let command = commands::wait_for_other_commands()?;
+        self.kitties.look_for_company();
+        self.due = Instant::now();
+        Ok(self.kitties.is_empty().then_some(command))
     }
 
     fn rest(&mut self) -> Result<()> {
@@ -176,9 +193,6 @@ impl Player<'_> {
     fn animate(&mut self, shelf: &Shelf, config: &Config) -> Result<bool> {
         let mut found = self.find(shelf, config);
         loop {
-            if self.wait_for_company()? {
-                return Ok(true);
-            }
             let recorder = match found {
                 Found::TooLarge => None,
                 Found::Nothing => self.record(shelf, config),
@@ -193,9 +207,8 @@ impl Player<'_> {
                 return Ok(false);
             };
             found = match self.stream(source, config, recorder)? {
-                Streamed::Redrawn => return Ok(true),
+                Streamed::Interrupted => return Ok(true),
                 Streamed::Recorded(film) => Found::Film(film),
-                Streamed::Alone => self.find(shelf, config),
             };
         }
     }
@@ -241,11 +254,8 @@ impl Player<'_> {
                 } else if let Some(recorder) = &mut recorder {
                     recorder.prolong(delay);
                 }
-                if self.wait(delay)? {
-                    return Ok(Streamed::Redrawn);
-                }
-                if self.kitties.is_empty() {
-                    return Ok(Streamed::Alone);
+                if self.wait(delay)? || self.kitties.is_empty() {
+                    return Ok(Streamed::Interrupted);
                 }
             }
             if let Some(recorder) = recorder.take()
@@ -268,7 +278,7 @@ impl Player<'_> {
                         self.show(&png)?;
                         is_shown = true;
                     }
-                    if self.wait(delay)? || self.wait_for_company()? {
+                    if self.wait(delay)? || self.kitties.is_empty() {
                         return Ok(true);
                     }
                 }
@@ -302,23 +312,6 @@ impl Player<'_> {
                 return Ok(true);
             }
         }
-        Ok(false)
-    }
-
-    fn wait_for_company(&mut self) -> Result<bool> {
-        if !self.kitties.is_empty() {
-            return Ok(false);
-        }
-        // Until the announcement the parent holds the lock that a redraw needs.
-        while self
-            .kitties
-            .wait_for_company(self.is_announced.then(|| self.watch.as_fd()))?
-        {
-            if self.reload()? {
-                return Ok(true);
-            }
-        }
-        self.due = Instant::now();
         Ok(false)
     }
 

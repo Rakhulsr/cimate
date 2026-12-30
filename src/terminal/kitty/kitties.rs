@@ -12,6 +12,7 @@ use std::{
     },
     path::{Path, PathBuf},
     rc::Rc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -27,6 +28,7 @@ use crate::{Error, Result};
 
 const SILENCE: Duration = Duration::from_secs(1);
 const GRACE: Duration = Duration::from_millis(100);
+const OPENING_TIME: Duration = Duration::from_secs(10);
 const KNOCKING_TIME: Duration = Duration::from_secs(1);
 const KNOCKING_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -40,6 +42,7 @@ pub struct Kitties {
     arrivals: OwnedFd,
     arriving: Vec<Arrival>,
     present: Vec<Socket>,
+    refusing: Vec<PathBuf>,
     current: Option<Rc<Request>>,
     requests: u64,
 }
@@ -53,6 +56,18 @@ impl Kitties {
 
     pub fn can_reach_own() -> bool {
         Self::own_address().is_ok_and(|own| Socket::connect(&own).is_ok())
+    }
+
+    pub fn wait_for_own() -> Result<()> {
+        let own = Self::own_address()?;
+        let start = Instant::now();
+        while let Err(error) = Socket::connect(&own) {
+            if start.elapsed() > OPENING_TIME {
+                return Err(Error::Kitty(error));
+            }
+            thread::sleep(KNOCKING_INTERVAL);
+        }
+        Ok(())
     }
 
     pub fn meet() -> Result<Self> {
@@ -71,6 +86,7 @@ impl Kitties {
             arrivals,
             arriving: Vec::new(),
             present: vec![Socket::connect(&own)?],
+            refusing: Vec::new(),
             current: None,
             requests: 0,
             own,
@@ -85,6 +101,7 @@ impl Kitties {
                 .map_err(|error| Error::Kitty(error.into()))?,
             arriving: Vec::new(),
             present: Vec::new(),
+            refusing: Vec::new(),
             current: None,
             requests: 0,
             own: Self::own_address()?,
@@ -150,17 +167,15 @@ impl Kitties {
         Ok(())
     }
 
-    pub fn wait_for_company(&mut self, watched: Option<BorrowedFd<'_>>) -> Result<bool> {
-        while self.is_empty() {
-            if self.serve(None, watched)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    pub fn look_for_company(&mut self) {
+        self.look_around();
+        self.arriving
+            .retain(|arrival| !self.refusing.contains(&arrival.path));
+        self.greet_arriving();
     }
 
     pub fn serve_until_news(&mut self, watched: BorrowedFd<'_>) -> Result<()> {
-        while !self.serve(None, Some(watched))? {}
+        while !self.is_empty() && !self.serve(None, Some(watched))? {}
         Ok(())
     }
 
@@ -208,6 +223,9 @@ impl Kitties {
                 Err(Parting::Refused { reply }) => {
                     if kitty.path() == self.own && !kitty.has_answered() {
                         refusal = Some(reply);
+                    }
+                    if !self.refusing.iter().any(|path| path == kitty.path()) {
+                        self.refusing.push(kitty.path().to_owned());
                     }
                     false
                 }
