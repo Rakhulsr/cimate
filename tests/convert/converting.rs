@@ -1,4 +1,8 @@
-use std::fs;
+use std::{
+    fs,
+    net::Shutdown,
+    os::{fd::OwnedFd, unix::net::UnixStream},
+};
 
 use assert_cmd::{Command, cargo::cargo_bin_cmd};
 use predicates::prelude::*;
@@ -112,13 +116,13 @@ fn a_video_without_ffmpeg_changes_nothing() {
 #[test]
 fn a_closed_output_is_an_error_and_not_a_panic() {
     let sandbox = Sandbox::new();
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
+    let (reader, writer) = UnixStream::pair().unwrap();
+    reader.shutdown(Shutdown::Both).unwrap();
     let output = std::process::Command::new(assert_cmd::cargo::cargo_bin!("cimate"))
         .arg("config")
         .env("XDG_CONFIG_HOME", sandbox.path("config"))
         .env("XDG_DATA_HOME", sandbox.path("data"))
-        .stdout(writer)
+        .stdout(OwnedFd::from(writer))
         .stderr(std::process::Stdio::piped())
         .output()
         .unwrap();
