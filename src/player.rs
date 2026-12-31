@@ -28,6 +28,7 @@ use crate::{
     wallpaper,
 };
 use film::Shelf;
+pub use film::cache_directory;
 use launch::{BACKGROUND_PROCESS, DRAWN_WITH, MOVING};
 pub use launch::{is_background_process, launch};
 use pace::next_due;

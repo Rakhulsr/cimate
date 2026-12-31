@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{Error, Result, file};
+use crate::{Error, Result, file, trace::Trace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Terminal {
@@ -67,9 +67,7 @@ fn add_line(path: &Path, line: &str, is_same: impl Fn(&str) -> bool) -> Result<b
         return Ok(false);
     }
     if let Some(original) = existing {
-        let mut backup = path.as_os_str().to_owned();
-        backup.push(".cimate-bak");
-        let backup = PathBuf::from(backup);
+        let backup = backup(path);
         if !backup.exists() {
             file::write(&backup, original).map_err(|source| Error::access(&backup, source))?;
         }
@@ -80,6 +78,18 @@ fn add_line(path: &Path, line: &str, is_same: impl Fn(&str) -> bool) -> Result<b
     content.extend_from_slice(format!("{line}\n").as_bytes());
     file::write(path, content).map_err(|source| Error::access(path, source))?;
     Ok(true)
+}
+
+fn backup(path: &Path) -> PathBuf {
+    let mut backup = path.as_os_str().to_owned();
+    backup.push(".cimate-bak");
+    backup.into()
+}
+
+fn traces_of_line(path: &Path, is_same: impl Fn(&str) -> bool) -> Result<Vec<Trace>> {
+    let mut traces = Trace::lines(path, is_same)?;
+    traces.extend(Trace::file(backup(path)));
+    Ok(traces)
 }
 
 #[cfg(test)]

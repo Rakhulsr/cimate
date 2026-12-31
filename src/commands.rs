@@ -1,4 +1,5 @@
 mod show;
+mod uninstall;
 
 use std::{
     env,
@@ -27,6 +28,7 @@ use crate::{
     wallpaper::{self, Size, data_directory},
 };
 use show::{draw, name_own_terminal, present};
+pub use uninstall::{Program, traces, uninstall};
 
 pub struct Installed {
     pub settings: PathBuf,

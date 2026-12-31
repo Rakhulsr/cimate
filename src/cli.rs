@@ -30,6 +30,8 @@ pub enum Command {
     On,
     #[command(about = "Remove the wallpaper until `cimate on`")]
     Off,
+    #[command(about = "Remove cimate from the terminals and delete its files, after asking")]
+    Uninstall,
     #[command(
         about = "Show the last wallpaper again, run by Kitty when it is opened",
         hide = true

@@ -14,10 +14,12 @@ use crate::{
     Error, Result,
     config::base_directory,
     file::digest,
-    terminal::{add_line, write_if_changed},
+    terminal::{add_line, traces_of_line, write_if_changed},
+    trace::Trace,
     wallpaper::data_directory,
 };
 
+const MAIN_FILES: [&str; 2] = ["config.ghostty", "config"];
 const PICTURE: &str = "ghostty-";
 
 pub fn config_directory() -> Result<PathBuf> {
@@ -48,6 +50,16 @@ pub fn init(directory: &Path, wallpaper: Option<&Path>) -> Result<()> {
         reload()?;
     }
     Ok(())
+}
+
+pub fn traces() -> Result<Vec<Trace>> {
+    let (directory, own) = (config_directory()?, own_file()?);
+    let mut traces = Vec::new();
+    for name in MAIN_FILES {
+        let file = directory.join(name);
+        traces.extend(traces_of_line(&file, |line| includes(line, &own))?);
+    }
+    Ok(traces)
 }
 
 pub fn is_set_up() -> Result<bool> {
@@ -95,12 +107,8 @@ fn own_file() -> Result<PathBuf> {
 }
 
 fn main_file(directory: &Path) -> PathBuf {
-    let new = directory.join("config.ghostty");
-    if new.exists() {
-        new
-    } else {
-        directory.join("config")
-    }
+    let [new, old] = MAIN_FILES.map(|name| directory.join(name));
+    if new.exists() { new } else { old }
 }
 
 fn includes(line: &str, own: &Path) -> bool {

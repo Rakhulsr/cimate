@@ -26,6 +26,10 @@ impl Identity {
     }
 }
 
+pub fn cache_directory() -> Result<PathBuf> {
+    Ok(base_directory("XDG_CACHE_HOME", ".cache")?.join("cimate"))
+}
+
 pub struct Shelf {
     directory: PathBuf,
     limit: u64,
@@ -40,7 +44,7 @@ pub enum Found {
 impl Shelf {
     pub fn open() -> Result<Self> {
         Ok(Self {
-            directory: base_directory("XDG_CACHE_HOME", ".cache")?.join("cimate"),
+            directory: cache_directory()?,
             limit: LARGEST_FILM,
         })
     }
