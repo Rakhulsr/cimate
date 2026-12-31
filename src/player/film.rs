@@ -1,12 +1,12 @@
 use std::{
     fs::{self, File},
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::Hash,
     io::{self, BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use crate::{Result, config::base_directory};
+use crate::{Result, config::base_directory, file::digest};
 
 const LARGEST_FILM: u64 = 256 * 1024 * 1024;
 const LARGEST_FRAME: u32 = 64 * 1024 * 1024;
@@ -218,12 +218,6 @@ fn read_bytes<const COUNT: usize>(input: &mut impl Read) -> io::Result<[u8; COUN
     let mut bytes = [0; COUNT];
     input.read_exact(&mut bytes)?;
     Ok(bytes)
-}
-
-pub fn digest(value: impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
 }
 
 #[cfg(test)]

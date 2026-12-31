@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use cimate::{
     config::{Brightness, FrameRate},
+    terminal,
     wallpaper::Size,
 };
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
 #[command(
@@ -19,13 +20,13 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    #[command(about = "Choose the settings and set up Kitty")]
-    Init,
-    #[command(about = "Set an image or a video as ASCII art background of Kitty")]
+    #[command(about = "Choose the settings and set up Kitty, or Ghostty if it is named")]
+    Init { terminal: Option<Terminal> },
+    #[command(about = "Set an image or a video as ASCII art background")]
     Convert { image_path: PathBuf },
     #[command(about = "Show the last wallpaper again after `cimate off`")]
     On,
-    #[command(about = "Remove the wallpaper from Kitty until `cimate on`")]
+    #[command(about = "Remove the wallpaper until `cimate on`")]
     Off,
     #[command(
         about = "Show the last wallpaper again, run by Kitty when it is opened",
@@ -37,6 +38,21 @@ pub enum Command {
         #[command(subcommand)]
         setting: Option<Setting>,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Terminal {
+    Kitty,
+    Ghostty,
+}
+
+impl From<Terminal> for terminal::Terminal {
+    fn from(name: Terminal) -> Self {
+        match name {
+            Terminal::Kitty => Self::Kitty,
+            Terminal::Ghostty => Self::Ghostty,
+        }
+    }
 }
 
 #[derive(Subcommand)]

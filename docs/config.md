@@ -6,7 +6,7 @@
 
 The settings are in `~/.config/cimate/config.toml`, or `$XDG_CONFIG_HOME/cimate/config.toml` if that is set. Everything works without the file. There are three ways to change it.
 
-**Answer questions.** `cimate init` asks for the theme, the wallpaper size, the fps and the brightness, writes the file with a comment for every value and [sets up Kitty](kitty.md#what-cimate-init-changes):
+**Answer questions.** `cimate init` asks for the theme, the wallpaper size, the fps and the brightness, writes the file with a comment for every value and [sets up Kitty](kitty.md#what-cimate-init-changes), or [Ghostty](ghostty.md) with `cimate init ghostty`:
 
 ```
 $ cimate init
@@ -17,9 +17,9 @@ $ cimate init
   mono - one color, green
 ```
 
-Up, down and enter choose; Esc or Ctrl+C leaves every file as it was. It can be run again at any time: the current values are preselected, and only the answers that differ are written. Without a terminal it asks nothing and keeps the settings, or uses the defaults.
+Up, down and enter choose; Esc or Ctrl+C leaves every file as it was. If `config.toml` exists and a second terminal is set up, nothing is asked: both terminals use the same file. It can be run again at any time: the current values are preselected, and only the answers that differ are written. Without a terminal it asks nothing and keeps the settings, or uses the defaults.
 
-**Edit the file.** Save it in any editor and the wallpaper changes in every open Kitty, without converting again.
+**Edit the file.** Save it in any editor and the wallpaper changes in every open window, without converting again.
 
 - This needs one `cimate convert` after `cimate init`, because a [background process](kitty.md#the-background-process) watches the file.
 - Every line may be left out. A save that changes no value does nothing.
@@ -53,7 +53,7 @@ A `config.toml` in the folder of the `cimate` program is used instead of the one
 | **`[color]`** | | | |
 | `mode` | `"original"`, `"grayscale"`, `"mono"` | `"original"` | `mono` draws everything in `tint` |
 | `tint` | `"#RRGGBB"` | `"#FFFFFF"` | The color of `mono` |
-| `background` | `"terminal"`, `"#RRGGBB"` | `"#000000"` | `terminal` lets the background color of Kitty show |
+| `background` | `"terminal"`, `"#RRGGBB"` | `"#000000"` | `terminal` lets the background color of the terminal show |
 | `brightness` | `0` to `100` | `15` | `0` is black, `100` is as bright as the image |
 | `contrast` | above `0.0` | `1.0` | Above `1.0` is stronger, below is softer |
 | `dark_cutoff` | `0` to `100` | `0` | Areas darker than this percentage stay empty |
@@ -98,6 +98,7 @@ A larger `size` takes longer to draw and makes a larger file.
 A video, animated GIF or animated WebP is drawn frame by frame by one background process:
 
 - It shows at most `fps` frames per second, at `size` but no larger than `1280x720`. The other settings apply as usual.
+- [Ghostty](ghostty.md#differences-from-kitty) shows at most 5 frames per second.
 - It moves in every open Kitty, also in one opened later or started separately. A Kitty that was started before the first `cimate init` has to be restarted.
 - When the last Kitty is closed the process ends. The video starts again from the beginning when Kitty is opened, see [the background process](kitty.md#the-background-process).
 - It is replaced when `cimate convert` is given another file.
@@ -114,6 +115,9 @@ Only the last moving wallpaper is stored, up to 256 MB. That is about three minu
 | `~/.local/share/cimate/wallpaper.png` | the wallpaper, for a video its first frame |
 | `~/.local/share/cimate/state` | the path of the last image, and whether `cimate` is off |
 | `~/.local/share/cimate/empty.png` | what `cimate off` shows in a Kitty it can only reach through `kitten` |
+| `~/.local/share/cimate/ghostty.conf` | what Ghostty reads, once it is set up |
+| `~/.local/share/cimate/ghostty-*.png` | the wallpaper and the one before it, for Ghostty |
+| `$XDG_RUNTIME_DIR/cimate` | the latest frames of a moving wallpaper, for Ghostty |
 | `~/.local/share/cimate/player.log` | why the background process could not apply a save or stopped |
 | `~/.cache/cimate` | the frames of the last moving wallpaper |
 

@@ -3,7 +3,7 @@ name = "cimate"
 version = "0.2.3"
 edition = "2024"
 rust-version = "1.88"
-description = "Turn an image into an ASCII art background for the Kitty terminal"
+description = "Turn an image into an ASCII art background for the Kitty and Ghostty terminals"
 repository = "https://github.com/Rakhulsr/cimate"
 
 [dependencies]

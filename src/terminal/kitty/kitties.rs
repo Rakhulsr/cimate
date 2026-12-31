@@ -75,7 +75,16 @@ impl Kitties {
         Self::meet_around(Self::own_address()?).map_err(Error::Kitty)
     }
 
+    pub fn expect() -> Result<Self> {
+        Self::watch_around(any_address(), Vec::new()).map_err(Error::Kitty)
+    }
+
     fn meet_around(own: PathBuf) -> io::Result<Self> {
+        let first = Socket::connect(&own)?;
+        Self::watch_around(own, vec![first])
+    }
+
+    fn watch_around(own: PathBuf, present: Vec<Socket>) -> io::Result<Self> {
         let arrivals = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?;
         let directory = own.parent().unwrap_or(Path::new("/"));
         inotify::add_watch(
@@ -86,7 +95,7 @@ impl Kitties {
         let mut kitties = Self {
             arrivals,
             arriving: Vec::new(),
-            present: vec![Socket::connect(&own)?],
+            present,
             refusing: Vec::new(),
             current: None,
             requests: 0,
@@ -104,7 +113,7 @@ impl Kitties {
         let own = Self::own_address()
             .ok()
             .filter(|own| Socket::connect(own).is_ok())
-            .unwrap_or_else(|| env::temp_dir().join(ANY_KITTY));
+            .unwrap_or_else(any_address);
         Self::around(own, |_, _| true)
     }
 
@@ -168,7 +177,7 @@ impl Kitties {
     fn await_answers(&mut self) -> Result<()> {
         while self.present.iter().any(Socket::is_awaited) {
             let start = Instant::now();
-            self.serve(Some(SILENCE), None)?;
+            self.serve(Some(SILENCE), &[])?;
             if start.elapsed() >= SILENCE {
                 break;
             }
@@ -192,7 +201,7 @@ impl Kitties {
             .iter()
             .any(|kitty| kitty.path() == self.own && !kitty.has_answered())
         {
-            self.serve(None, None)?;
+            self.serve(None, &[])?;
         }
         Ok(())
     }
@@ -205,19 +214,25 @@ impl Kitties {
     }
 
     pub fn serve_until_news(&mut self, watched: BorrowedFd<'_>) -> Result<()> {
-        while !self.is_empty() && !self.serve(None, Some(watched))? {}
+        while !self.is_empty() && !self.serve(None, &[watched])? {}
         Ok(())
     }
 
-    pub fn serve_until(&mut self, due: Instant, watched: BorrowedFd<'_>) -> Result<bool> {
+    pub fn serve_until_company(&mut self, watched: &[BorrowedFd<'_>]) -> Result<()> {
+        while self.is_empty() && !self.serve(None, watched)? {}
+        Ok(())
+    }
+
+    pub fn serve_until(&mut self, due: Instant, watched: &[BorrowedFd<'_>]) -> Result<bool> {
+        let was_empty = self.is_empty();
         loop {
             let is_anyone_awaited = self.present.iter().any(Socket::is_awaited);
             let end = if is_anyone_awaited { due + GRACE } else { due };
             let left = end.saturating_duration_since(Instant::now());
-            if self.serve(Some(left), Some(watched))? {
+            if self.serve(Some(left), watched)? {
                 return Ok(true);
             }
-            if left.is_zero() || self.is_empty() {
+            if left.is_zero() || (self.is_empty() && !was_empty) {
                 break;
             }
         }
@@ -225,11 +240,7 @@ impl Kitties {
         Ok(false)
     }
 
-    fn serve(
-        &mut self,
-        patience: Option<Duration>,
-        watched: Option<BorrowedFd<'_>>,
-    ) -> Result<bool> {
+    fn serve(&mut self, patience: Option<Duration>, watched: &[BorrowedFd<'_>]) -> Result<bool> {
         let patience = if self.arriving.is_empty() {
             patience
         } else {
@@ -261,7 +272,7 @@ impl Kitties {
                 }
             }
         });
-        let has_news = ready.next() == Some(true);
+        let has_news = ready.any(|is_ready| is_ready);
         self.greet_arriving();
         refusal.map_or(Ok(has_news), |reply| Err(Error::FrameRefused { reply }))
     }
@@ -269,7 +280,7 @@ impl Kitties {
     fn wait_for_events(
         &self,
         patience: Option<Duration>,
-        watched: Option<BorrowedFd<'_>>,
+        watched: &[BorrowedFd<'_>],
     ) -> io::Result<Vec<bool>> {
         let mut events = vec![PollFd::new(&self.arrivals, PollFlags::IN)];
         events.extend(self.present.iter().map(|kitty| {
@@ -280,7 +291,11 @@ impl Kitties {
             };
             PollFd::new(kitty, PollFlags::IN | writable)
         }));
-        events.extend(watched.map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN)));
+        events.extend(
+            watched
+                .iter()
+                .map(|&fd| PollFd::from_borrowed_fd(fd, PollFlags::IN)),
+        );
         let patience = patience
             .map(Timespec::try_from)
             .transpose()
@@ -371,6 +386,10 @@ fn without_process_id(name: &OsStr) -> &[u8] {
     } else {
         name
     }
+}
+
+fn any_address() -> PathBuf {
+    env::temp_dir().join(ANY_KITTY)
 }
 
 fn parse_address(text: OsString) -> Option<PathBuf> {

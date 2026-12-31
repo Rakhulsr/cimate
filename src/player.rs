@@ -24,10 +24,14 @@ use crate::{
     Error, Result, commands,
     config::{Config, source::Directories, watch::Watch},
     decoder::{self, Frame, Moving, Source},
-    terminal::kitty::kitties::Kitties,
+    file::digest,
+    terminal::{
+        ghostty::{self, motion::Motion},
+        kitty::kitties::Kitties,
+    },
     wallpaper::{self, Encoding, data_directory},
 };
-use film::{Film, Found, Identity, Recorder, Shelf, digest};
+use film::{Film, Found, Identity, Recorder, Shelf};
 
 const BACKGROUND_PROCESS: &str = "CIMATE_PLAYER";
 const MOVING: &str = "moving";
@@ -42,10 +46,13 @@ pub fn launch(
     image_path: &Path,
     drawn_with: Option<&Config>,
     moves: bool,
-    kitty: &Path,
+    kitty: Option<&Path>,
 ) -> Result<()> {
-    let mut address = OsString::from("unix:");
-    address.push(kitty);
+    let address = kitty.map(|kitty| {
+        let mut address = OsString::from("unix:");
+        address.push(kitty);
+        address
+    });
     let log_path = data_directory()?.join("player.log");
     let log_error = |source| Error::access(&log_path, source);
     let log = File::create(&log_path).map_err(log_error)?;
@@ -59,7 +66,7 @@ pub fn launch(
                     DRAWN_WITH,
                     drawn_with.map_or_else(String::new, |config| digest(config).to_string()),
                 )
-                .env("KITTY_LISTEN_ON", address)
+                .env("KITTY_LISTEN_ON", address.unwrap_or_default())
                 .current_dir("/")
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
@@ -113,19 +120,25 @@ pub fn play(path: &Path, directories: &Directories) -> Result<()> {
             Err(_) => shown = None,
         }
     }
-    let command = Player {
+    let mut player = Player {
         path,
         directories,
         watch,
-        kitties: Kitties::meet()?,
+        kitties: match Kitties::own_address() {
+            Err(_) if ghostty::is_set_up()? => Kitties::expect()?,
+            _ => Kitties::meet()?,
+        },
+        motion: Motion::default(),
         moving,
         shown,
         is_checked: false,
         has_failed: false,
         due: Instant::now(),
         is_announced: false,
-    }
-    .run()?;
+    };
+    let ended = player.run();
+    let _ = ghostty::end_motion();
+    let command = ended?;
     // A command that finds this process running relies on it, so this lock goes before the other.
     drop(turn);
     drop(command);
@@ -137,6 +150,7 @@ struct Player<'a> {
     directories: &'a Directories,
     watch: Watch,
     kitties: Kitties,
+    motion: Motion,
     moving: Option<Config>,
     shown: Option<u64>,
     is_checked: bool,
@@ -152,7 +166,8 @@ enum Streamed {
 
 impl Player<'_> {
     fn run(&mut self) -> Result<Option<File>> {
-        if self.moving.is_none() {
+        self.motion.look_around()?;
+        if self.moving.is_none() || !self.has_viewers() {
             self.announce();
             self.is_checked = true;
             self.apply();
@@ -162,9 +177,12 @@ impl Player<'_> {
             if let Some(command) = self.leave()? {
                 return Ok(Some(command));
             }
-            let Some(config) = self.moving.clone() else {
-                self.rest()?;
-                continue;
+            let config = match &self.moving {
+                Some(config) if self.has_viewers() => config.clone(),
+                _ => {
+                    self.rest()?;
+                    continue;
+                }
             };
             match self.animate(&shelf, &config) {
                 Ok(true) => {}
@@ -182,20 +200,44 @@ impl Player<'_> {
     fn stop_moving(&mut self) {
         self.moving = None;
         self.shown = None;
+        self.motion.forget_pending();
+        if let Err(error) = ghostty::end_motion() {
+            report(&error);
+        }
     }
 
     fn leave(&mut self) -> Result<Option<File>> {
-        if !self.kitties.is_empty() {
+        self.motion.look_around()?;
+        if self.has_company()? {
             return Ok(None);
+        }
+        // The command that started this process holds the lock until it hears from it.
+        if !self.is_announced {
+            self.announce();
         }
         let command = commands::wait_for_other_commands()?;
         self.kitties.look_for_company();
+        self.motion.look_around()?;
         self.due = Instant::now();
-        Ok(self.kitties.is_empty().then_some(command))
+        Ok((!self.has_company()?).then_some(command))
+    }
+
+    fn has_viewers(&self) -> bool {
+        !self.kitties.is_empty() || self.motion.has_viewers()
+    }
+
+    fn has_company(&self) -> Result<bool> {
+        Ok(!self.kitties.is_empty() || ghostty::running()?.is_some())
     }
 
     fn rest(&mut self) -> Result<()> {
-        self.kitties.serve_until_news(self.watch.as_fd())?;
+        if !self.kitties.is_empty() {
+            self.kitties.serve_until_news(self.watch.as_fd())?;
+        } else if let Some(ghostty) = ghostty::running()? {
+            self.kitties
+                .serve_until_company(&[self.watch.as_fd(), ghostty.as_fd()])?;
+            self.due = Instant::now();
+        }
         self.reload()?;
         Ok(())
     }
@@ -264,7 +306,7 @@ impl Player<'_> {
                 } else if let Some(recorder) = &mut recorder {
                     recorder.prolong(delay);
                 }
-                if self.wait(delay)? || self.kitties.is_empty() {
+                if self.wait(delay)? || !self.has_viewers() {
                     return Ok(Streamed::Interrupted);
                 }
             }
@@ -288,7 +330,7 @@ impl Player<'_> {
                         self.show(&png)?;
                         is_shown = true;
                     }
-                    if self.wait(delay)? || self.kitties.is_empty() {
+                    if self.wait(delay)? || !self.has_viewers() {
                         return Ok(true);
                     }
                 }
@@ -300,11 +342,21 @@ impl Player<'_> {
 
     fn show(&mut self, png: &[u8]) -> Result<()> {
         self.kitties.show(png)?;
+        let is_shown = self.motion.show(png);
+        self.accept_from_ghostty(is_shown);
         if !self.is_announced {
             self.kitties.wait_for_own_answer()?;
             self.announce();
         }
         Ok(())
+    }
+
+    fn accept_from_ghostty(&mut self, result: Result<()>) {
+        if let Err(error) = result {
+            report(&error);
+            self.motion.give_up();
+            let _ = ghostty::end_motion();
+        }
     }
 
     fn announce(&mut self) {
@@ -317,12 +369,24 @@ impl Player<'_> {
         if !mem::replace(&mut self.is_checked, true) && self.apply() {
             return Ok(true);
         }
-        while self.kitties.serve_until(self.due, self.watch.as_fd())? {
-            if self.reload()? {
+        loop {
+            let watched: Vec<_> = iter::once(self.watch.as_fd())
+                .chain(self.motion.viewers())
+                .collect();
+            let until = self.motion.due().map_or(self.due, |due| due.min(self.due));
+            if !self.kitties.serve_until(until, &watched)? {
+                let is_caught_up = self.motion.catch_up();
+                self.accept_from_ghostty(is_caught_up);
+                if until == self.due || !self.has_viewers() {
+                    return Ok(false);
+                }
+                continue;
+            }
+            self.motion.look_around()?;
+            if self.reload()? || !self.has_viewers() {
                 return Ok(true);
             }
         }
-        Ok(false)
     }
 
     fn reload(&mut self) -> Result<bool> {
@@ -355,6 +419,8 @@ impl Player<'_> {
         wallpaper::save(&picture, &wallpaper)?;
         let png = fs::read(&wallpaper).map_err(|source| Error::access(&wallpaper, source))?;
         self.kitties.keep(&png)?;
+        self.motion.forget_pending();
+        ghostty::show(&wallpaper)?;
         self.shown = Some(look);
         self.moving = moves.then(|| config.while_moving());
         Ok(true)

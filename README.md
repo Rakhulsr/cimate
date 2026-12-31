@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/Rakhulsr/cimate)](https://github.com/Rakhulsr/cimate/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/Rakhulsr/cimate)](LICENSE)
 
-`cimate` draws an image or a video in ASCII characters and sets it as the background of the [Kitty](https://sw.kovidgoyal.net/kitty/) terminal.
+`cimate` draws an image or a video in ASCII characters and sets it as the background of the [Kitty](https://sw.kovidgoyal.net/kitty/) or [Ghostty](https://ghostty.org) terminal.
 
 ![A Kitty window with The Great Wave drawn in ASCII characters behind the shell](docs/images/still.webp)
 
@@ -11,7 +11,7 @@
 
 ## Install
 
-You need Linux on x86_64 or ARM64 and Kitty (tested with 0.51.1). Videos also need [ffmpeg](https://ffmpeg.org).
+You need Linux on x86_64 or ARM64 and Kitty (tested with 0.51.1) or Ghostty 1.2.0 or newer (tested with 1.4.0). Videos also need [ffmpeg](https://ffmpeg.org).
 
 ```sh
 curl -LsSf https://github.com/Rakhulsr/cimate/releases/latest/download/cimate-installer.sh | sh
@@ -27,6 +27,8 @@ cargo install --locked --git https://github.com/Rakhulsr/cimate
 
 ## Quick start
 
+For Ghostty, run `cimate init ghostty` and then step 3. Kitty and Ghostty share one `config.toml`, so a second terminal asks nothing. [docs/ghostty.md](docs/ghostty.md) describes what differs. For Kitty:
+
 1. Run `cimate init`. It asks for the settings and adds one line to `kitty.conf`, after making a copy of the file. [docs/kitty.md](docs/kitty.md#what-cimate-init-changes) lists the changes.
 2. Close every Kitty window and open Kitty again. You do this once.
 3. Set a wallpaper:
@@ -40,6 +42,7 @@ cargo install --locked --git https://github.com/Rakhulsr/cimate
 | Command | What it does |
 |:--|:--|
 | `cimate init` | asks for the settings and sets up Kitty |
+| `cimate init ghostty` | sets up Ghostty with the same settings |
 | `cimate convert <file>` | sets an image or a video as the wallpaper |
 | `cimate off` | removes the wallpaper and ends the background process |
 | `cimate on` | shows the last wallpaper again |
@@ -54,7 +57,7 @@ cargo install --locked --git https://github.com/Rakhulsr/cimate
 
 ## Settings
 
-The settings are in `~/.config/cimate/config.toml`. Save the file and `cimate` redraws the wallpaper in the open Kitty windows.
+The settings are in `~/.config/cimate/config.toml`. Save the file and `cimate` redraws the wallpaper in the open windows.
 
 ```toml
 theme = "airy"
@@ -81,17 +84,20 @@ cimate convert video.mp4
 
 Videos, animated GIF and animated WebP play in a loop. `cimate` stores the frames of the first round and replays them, so `ffmpeg` stops after that round. Long videos can exceed the 256 MB limit of the cache; [docs/config.md](docs/config.md#moving-wallpapers) explains what happens then.
 
-One background process serves all Kitty windows. It ends with the last window and starts again when you open Kitty.
+In Ghostty a video moves with at most 5 frames per second and [costs more](docs/ghostty.md#differences-from-kitty) than in Kitty.
+
+One background process serves all windows. It ends with the last window and starts again when you open Kitty.
 
 ## Troubleshooting
 
 | Problem | What to do |
 |:--|:--|
+| `this terminal is Ghostty` | Run `cimate init ghostty` |
 | `cannot reach Kitty`, or `Kitty did not accept it` | Run `cimate init`, close every Kitty window and open it again |
 | Saving `config.toml` changes nothing | Run `cimate on` if you turned it off. Otherwise read `~/.local/share/cimate/player.log`; if it is empty, run `cimate convert` again |
 | A video does not move after you reopen Kitty | Run `cimate init` with the current version, close every Kitty window and open it again |
 
-[docs/kitty.md](docs/kitty.md#troubleshooting) covers more problems, the background process and how to [uninstall](docs/kitty.md#uninstall). If you are still stuck, [open an issue](https://github.com/Rakhulsr/cimate/issues) with the output of `cimate --version` and `kitty --version`.
+[docs/kitty.md](docs/kitty.md#troubleshooting) and [docs/ghostty.md](docs/ghostty.md#troubleshooting) cover more problems, the background process and how to [uninstall](docs/kitty.md#uninstall). If you are still stuck, [open an issue](https://github.com/Rakhulsr/cimate/issues) with the output of `cimate --version` and `kitty --version` or `ghostty --version`.
 
 ## Contributing
 

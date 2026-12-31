@@ -3,7 +3,7 @@ mod prompt;
 
 use std::io::{self, Write};
 
-use cimate::commands;
+use cimate::{commands, terminal::Terminal};
 use clap::Parser;
 
 use cli::{Cli, Command, Setting};
@@ -14,19 +14,25 @@ fn main() -> anyhow::Result<()> {
 
 fn run(command: Command) -> anyhow::Result<()> {
     match command {
-        Command::Init => {
-            let questions = commands::questions()?;
-            let answers = if prompt::can_ask() {
-                Some(prompt::ask(questions)?)
-            } else {
-                None
+        Command::Init { terminal } => {
+            let terminal = commands::choose_terminal(terminal.map(Terminal::from))?;
+            let answers = match commands::questions(terminal)? {
+                Some(questions) if prompt::can_ask() => Some(prompt::ask(questions)?),
+                _ => None,
             };
-            let installed = commands::init(answers)?;
+            let installed = commands::init(terminal, answers)?;
+            let (name, first_time) = match terminal {
+                Terminal::Kitty => (
+                    "Kitty",
+                    "The first time, close every Kitty window, open it again, then run",
+                ),
+                Terminal::Ghostty => ("Ghostty", "Set a wallpaper with"),
+            };
             writeln!(
                 io::stdout(),
-                "Settings are in {}\nKitty is set up in {}\nThe first time, close every Kitty window, open it again, then run `cimate convert <IMAGE_PATH>`.\nAfter that, saving config.toml changes the wallpaper.",
+                "Settings are in {}\n{name} is set up in {}\n{first_time} `cimate convert <IMAGE_PATH>`.\nAfter that, saving config.toml changes the wallpaper.",
                 installed.settings.display(),
-                installed.kitty.display()
+                installed.terminal.display()
             )?;
         }
         Command::Convert { image_path } => commands::convert(&image_path)?,

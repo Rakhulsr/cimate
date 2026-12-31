@@ -65,6 +65,10 @@ struct Terminal {
 
 impl Terminal {
     fn init(sandbox: &Sandbox) -> Self {
+        Self::run(sandbox, &["init"])
+    }
+
+    fn run(sandbox: &Sandbox, arguments: &[&str]) -> Self {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
@@ -95,7 +99,7 @@ impl Terminal {
             }
         });
 
-        let isolated = sandbox.cimate(&["init"]);
+        let isolated = sandbox.cimate(arguments);
         let child = {
             let mut command = process::Command::new(isolated.get_program());
             command.args(isolated.get_args());
@@ -601,4 +605,79 @@ fn a_read_only_config_is_refused() {
         .code(1)
         .stderr(predicate::str::contains("config.toml"));
     assert_eq!(settings(&sandbox), text);
+}
+
+#[test]
+fn a_second_terminal_takes_the_settings_of_the_first_without_asking() {
+    for (first, second, set_up) in [
+        ("kitty", "ghostty", "data/cimate/ghostty.conf"),
+        ("ghostty", "kitty", "config/kitty/cimate.conf"),
+    ] {
+        let sandbox = Sandbox::new();
+        write(&sandbox, "config/ghostty/config", "");
+        sandbox.cimate(&["init", first]).assert().success();
+        let chosen = settings(&sandbox).replace("fps = 10", "fps = 7");
+        fs::write(sandbox.settings(), &chosen).unwrap();
+
+        let mut terminal = Terminal::run(&sandbox, &["init", second]);
+        let (status, output) = terminal.finish();
+        assert!(status.success(), "{output}");
+        assert!(!output.contains(THEME), "{output}");
+        assert!(sandbox.path(set_up).exists());
+        assert_eq!(settings(&sandbox), chosen);
+
+        let mut terminal = Terminal::run(&sandbox, &["init", second]);
+        terminal.answer(THEME, 0);
+        terminal.wait_for(SIZE);
+        terminal.press(ESCAPE);
+        terminal.finish();
+    }
+}
+
+#[test]
+fn the_configs_of_the_user_only_ever_get_one_line() {
+    let sandbox = Sandbox::with_kitten(0);
+    let mine: &[u8] =
+        b"# mine \xff\r\nfont-size = 12\n\n  theme = x # keep\nbackground-image = /a.png";
+    let ghostty = write(&sandbox, "config/ghostty/config", "");
+    let kitty = write(&sandbox, "config/kitty/kitty.conf", "");
+    fs::write(&ghostty, mine).unwrap();
+    fs::write(&kitty, mine).unwrap();
+
+    for arguments in [
+        &["init", "kitty"][..],
+        &["init", "ghostty"],
+        &["convert", STILL],
+        &["config", "brightness", "40"],
+        &["off"],
+        &["on"],
+        &["init", "kitty"],
+        &["init", "ghostty"],
+    ] {
+        sandbox.cimate(arguments).assert().success();
+    }
+
+    let own = sandbox.path("data/cimate/ghostty.conf");
+    for (file, line) in [
+        (&ghostty, format!("\nconfig-file = ?{}\n", own.display())),
+        (&kitty, "\ninclude cimate.conf\n".to_owned()),
+    ] {
+        assert_eq!(fs::read(file).unwrap(), [mine, line.as_bytes()].concat());
+        let mut backup = file.clone().into_os_string();
+        backup.push(".cimate-bak");
+        assert_eq!(fs::read(backup).unwrap(), mine);
+    }
+    assert_eq!(
+        names(&sandbox.path("config/ghostty")),
+        ["config", "config.cimate-bak"]
+    );
+    assert_eq!(
+        names(&sandbox.path("config/kitty")),
+        [
+            "cimate.conf",
+            "cimate.sh",
+            "kitty.conf",
+            "kitty.conf.cimate-bak"
+        ]
+    );
 }

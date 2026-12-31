@@ -31,7 +31,7 @@ Because the include is the last line, these values replace earlier ones. If you 
 
 While Kitty is open, one background process keeps a video moving in every Kitty and draws the wallpaper again when [`config.toml` is saved](config.md#where-the-settings-are). It is there for still images too, where it sleeps between saves and uses no processor time.
 
-- It ends when the last Kitty is closed. Nothing of `cimate` runs after that.
+- It ends when the last Kitty is closed, or the last Ghostty if [that is set up](ghostty.md) too. Nothing of `cimate` runs after that.
 - When Kitty is opened, `cimate.sh` starts it with the last file, also after a restart of the computer. A `config.toml` changed in the meantime is applied. Another Kitty opened later uses the same process.
 - If the file was moved or deleted, or its drive is not mounted yet, the wallpaper stays as it was and the reason is in `~/.local/share/cimate/player.log`. It is tried again when `config.toml` is changed, or when Kitty is opened after all its windows were closed.
 - A file whose name is not valid UTF-8 or contains a line break is not remembered.

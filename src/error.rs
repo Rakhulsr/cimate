@@ -55,6 +55,14 @@ pub enum Error {
         "cimate is off, but Kitty did not remove the wallpaper; run `cimate init` and restart Kitty"
     )]
     WallpaperKept,
+    #[error(
+        "this terminal is Ghostty; run `cimate init ghostty` to set it up, or `cimate init kitty` for Kitty"
+    )]
+    InsideGhostty,
+    #[error("cannot find Ghostty, install it first")]
+    NoGhostty,
+    #[error("cannot tell Ghostty about the wallpaper")]
+    Ghostty(#[source] io::Error),
     #[error("cannot run kitten")]
     Kitten(#[source] io::Error),
     #[error(
