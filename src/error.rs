@@ -51,7 +51,7 @@ pub enum Error {
         path: PathBuf,
         source: image::ImageError,
     },
-    #[error("no wallpaper yet, run `cimate convert <IMAGE_PATH>`")]
+    #[error("no wallpaper yet, run `cimate convert <FILE>`")]
     NoWallpaper,
     #[error(
         "cimate is off, but Kitty did not remove the wallpaper; run `cimate init kitty` and restart Kitty"

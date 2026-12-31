@@ -10,7 +10,14 @@ use clap::{Parser, Subcommand, ValueEnum};
 #[derive(Parser)]
 #[command(
     version,
-    about = "Turn an image or a video into an ASCII art terminal background",
+    about = "Turn an image or a video into an ASCII art background for Kitty and Ghostty",
+    after_help = "Examples:
+  cimate init                     set up the terminal you are using
+  cimate convert picture.jpg      show an image
+  cimate convert video.mp4        play a video
+  cimate config brightness 30     make the wallpaper brighter
+
+Documentation: https://github.com/Rakhulsr/cimate#documentation",
     disable_help_subcommand = true
 )]
 pub struct Cli {
@@ -23,9 +30,23 @@ pub enum Command {
     #[command(
         about = "Choose the settings and set up the terminal you are using, or the one that is named"
     )]
-    Init { terminal: Option<Terminal> },
-    #[command(about = "Set an image or a video as ASCII art background")]
-    Convert { image_path: PathBuf },
+    Init {
+        #[arg(help = "The terminal to set up, instead of the one you are using")]
+        terminal: Option<Terminal>,
+    },
+    #[command(
+        about = "Set an image or a video as the wallpaper",
+        after_help = "Examples:
+  cimate convert picture.jpg
+  cimate convert ~/Videos/clip.mp4
+
+Images: PNG, JPEG, WebP, BMP, TIFF, GIF, ICO, TGA, PNM, QOI
+Videos: every format that ffmpeg can decode, ffmpeg has to be installed"
+    )]
+    Convert {
+        #[arg(value_name = "FILE", help = "The image or video to show")]
+        image_path: PathBuf,
+    },
     #[command(about = "Show the last wallpaper again after `cimate off`")]
     On,
     #[command(about = "Remove the wallpaper until `cimate on`")]
@@ -37,7 +58,12 @@ pub enum Command {
         hide = true
     )]
     Resume,
-    #[command(about = "Show or change the settings", disable_help_subcommand = true)]
+    #[command(
+        about = "Show or change the settings",
+        after_help = "Without a command it shows the current settings. The other settings are in config.toml:
+https://github.com/Rakhulsr/cimate/blob/main/docs/config.md",
+        disable_help_subcommand = true
+    )]
     Config {
         #[command(subcommand)]
         setting: Option<Setting>,

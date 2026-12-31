@@ -33,7 +33,7 @@ fn run(command: Command) -> anyhow::Result<()> {
             };
             writeln!(
                 io::stdout(),
-                "Settings are in {}\n{name} is set up in {}\n{first_time} `cimate convert <IMAGE_PATH>`.\nAfter that, saving config.toml changes the wallpaper.",
+                "Settings are in {}\n{name} is set up in {}\n{first_time} `cimate convert <FILE>`.\nAfter that, saving config.toml changes the wallpaper.",
                 installed.settings.display(),
                 installed.terminal.display()
             )?;
