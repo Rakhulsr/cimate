@@ -729,6 +729,9 @@ fn a_killed_player_leaves_nothing_behind_and_can_be_replaced() {
     }
     desk.start("video.mp4");
     let frozen = desk.player().unwrap();
+    // It checks the settings after the first frame and holds the lock of the commands meanwhile.
+    desk.kitty.forget_frames();
+    desk.kitty.next_brightest();
     send(frozen, Signal::STOP);
     desk.start("video.mp4");
     assert_ne!(desk.player(), Some(frozen));
