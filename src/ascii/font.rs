@@ -3,7 +3,6 @@ pub const CELL_HEIGHT: u32 = 8;
 
 const GLYPH_BYTES: usize = (CELL_WIDTH * CELL_HEIGHT) as usize;
 
-// JetBrains Mono Bold, thickened to fill the cell; license in OFL.txt.
 static BITMAPS: &[u8; 95 * GLYPH_BYTES] = include_bytes!("font.bin");
 
 pub fn bitmap(glyph: char) -> &'static [u8] {

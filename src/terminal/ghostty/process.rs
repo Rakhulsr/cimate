@@ -34,7 +34,6 @@ pub fn reload_all(config: &Path) -> io::Result<()> {
     loop {
         let mut starting = Vec::new();
         for ghostty in waiting {
-            // SIGUSR2 ends a process that does not catch it, as Ghostty does while it starts.
             if ghostty.catches_reload() {
                 ghostty.reload()?;
             } else {
@@ -65,7 +64,6 @@ impl Ghostty {
         {
             return None;
         }
-        // Whatever is read after this describes the process of the handle, or the handle is dead.
         let handle = pidfd_open(Pid::from_raw(process)?, PidfdFlags::empty()).ok()?;
         let ghostty = Self { directory, handle };
         let is_wanted = ghostty.shows_windows()? && ghostty.reads(config)? && ghostty.is_alive()?;

@@ -38,7 +38,6 @@ pub fn is_set_up() -> Result<bool> {
 pub fn init(directory: &Path, wallpaper: &Path, program: &Path) -> Result<()> {
     fs::create_dir_all(directory).map_err(|source| Error::access(directory, source))?;
 
-    // Kitty reloads when its settings change, so the program they name has to be ready first.
     let resume = directory.join(RESUME);
     write_if_changed(&resume, &resume_script(program))?;
     make_executable(&resume).map_err(|source| Error::access(&resume, source))?;
@@ -84,12 +83,9 @@ pub fn restore_background(image: &Path) -> Result<Option<PathBuf>> {
 }
 
 pub fn clear_background() -> Result<usize> {
-    // Kitty does not redraw a window when its image is removed, only when it gets another one.
     let nothing = wallpaper::encode(&DynamicImage::new_rgba8(1, 1), Encoding::Small)?;
     let mut kitties = Kitties::all()?;
     if !kitties.is_empty() {
-        // The last frame of a player that was just ended can still be on its way to Kitty. The answer
-        // to the first image gives it time to arrive, the second replaces it.
         for _ in 0..2 {
             kitties
                 .show_and_keep(&nothing)
@@ -173,7 +169,6 @@ fn settings(wallpaper: &Path) -> String {
 }
 
 fn resume_script(program: &Path) -> Vec<u8> {
-    // Kitty started from a menu does not know the variables set in the startup file of a shell.
     let command: Vec<Vec<u8>> = BASE_DIRECTORIES
         .iter()
         .filter_map(|name| {

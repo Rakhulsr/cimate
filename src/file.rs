@@ -29,7 +29,6 @@ pub fn replace<E: From<io::Error>>(
     write: impl FnOnce(&mut File) -> Result<(), E>,
 ) -> Result<(), E> {
     let destination = destination(path)?;
-    // Renaming would replace a read-only file, opening it for writing refuses it.
     let existing = match OpenOptions::new().write(true).open(&destination) {
         Ok(file) => Some(file.metadata()?),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
@@ -75,7 +74,6 @@ fn create<E: From<io::Error>>(
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     if let Some(existing) = existing {
-        // The group may still differ here, so others get access only after `take_over`.
         options.mode(existing.mode() & 0o700);
     }
     let mut file = options.open(partial)?;
@@ -92,7 +90,6 @@ fn take_over(file: &File, existing: &Metadata) -> io::Result<()> {
     if owner.is_some() || group.is_some() {
         fchown(file, owner, group)?;
     }
-    // Changing the owner may clear mode bits, so the permissions come last.
     file.set_permissions(existing.permissions())
 }
 

@@ -1,42 +1,26 @@
+mod address;
+mod arrivals;
+mod service;
+
 use std::{
-    env,
-    ffi::{OsStr, OsString},
-    fs, io,
-    mem::MaybeUninit,
-    os::{
-        fd::{BorrowedFd, OwnedFd},
-        unix::{
-            ffi::{OsStrExt, OsStringExt},
-            fs::{FileTypeExt, MetadataExt},
-        },
-    },
+    env, io,
+    os::fd::OwnedFd,
     path::{Path, PathBuf},
     rc::Rc,
     thread,
     time::{Duration, Instant},
 };
 
-use rustix::{
-    event::{PollFd, PollFlags, Timespec, poll},
-    fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags},
-    io::Errno,
-    process::getuid,
-};
+use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 
 use super::socket::{Parting, Request, Scope, Socket};
 use crate::{Error, Result};
+use address::{any_address, parse_address};
+use arrivals::Arrival;
 
 const SILENCE: Duration = Duration::from_secs(1);
-const GRACE: Duration = Duration::from_millis(100);
 const OPENING_TIME: Duration = Duration::from_secs(10);
-const KNOCKING_TIME: Duration = Duration::from_secs(1);
 const KNOCKING_INTERVAL: Duration = Duration::from_millis(20);
-const ANY_KITTY: &str = "cimate-0";
-
-struct Arrival {
-    path: PathBuf,
-    until: Instant,
-}
 
 pub struct Kitties {
     own: PathBuf,
@@ -211,223 +195,5 @@ impl Kitties {
         self.arriving
             .retain(|arrival| !self.refusing.contains(&arrival.path));
         self.greet_arriving();
-    }
-
-    pub fn serve_until_news(&mut self, watched: BorrowedFd<'_>) -> Result<()> {
-        while !self.is_empty() && !self.serve(None, &[watched])? {}
-        Ok(())
-    }
-
-    pub fn serve_until_company(&mut self, watched: &[BorrowedFd<'_>]) -> Result<()> {
-        while self.is_empty() && !self.serve(None, watched)? {}
-        Ok(())
-    }
-
-    pub fn serve_until(&mut self, due: Instant, watched: &[BorrowedFd<'_>]) -> Result<bool> {
-        let was_empty = self.is_empty();
-        loop {
-            let is_anyone_awaited = self.present.iter().any(Socket::is_awaited);
-            let end = if is_anyone_awaited { due + GRACE } else { due };
-            let left = end.saturating_duration_since(Instant::now());
-            if self.serve(Some(left), watched)? {
-                return Ok(true);
-            }
-            if left.is_zero() || (self.is_empty() && !was_empty) {
-                break;
-            }
-        }
-        self.present.iter_mut().for_each(Socket::stop_awaiting);
-        Ok(false)
-    }
-
-    fn serve(&mut self, patience: Option<Duration>, watched: &[BorrowedFd<'_>]) -> Result<bool> {
-        let patience = if self.arriving.is_empty() {
-            patience
-        } else {
-            Some(patience.map_or(KNOCKING_INTERVAL, |left| left.min(KNOCKING_INTERVAL)))
-        };
-        let ready = self
-            .wait_for_events(patience, watched)
-            .map_err(Error::Kitty)?;
-        let mut ready = ready.into_iter();
-        if ready.next() == Some(true) && self.is_news_about_kitty().map_err(Error::Kitty)? {
-            self.look_around();
-        }
-        let mut refusal = None;
-        self.present.retain_mut(|kitty| {
-            if ready.next() != Some(true) {
-                return true;
-            }
-            match kitty.serve() {
-                Ok(()) => true,
-                Err(Parting::Closed) => false,
-                Err(Parting::Refused { reply }) => {
-                    if kitty.path() == self.own && !kitty.has_answered() {
-                        refusal = Some(reply);
-                    }
-                    if !self.refusing.iter().any(|path| path == kitty.path()) {
-                        self.refusing.push(kitty.path().to_owned());
-                    }
-                    false
-                }
-            }
-        });
-        let has_news = ready.any(|is_ready| is_ready);
-        self.greet_arriving();
-        refusal.map_or(Ok(has_news), |reply| Err(Error::FrameRefused { reply }))
-    }
-
-    fn wait_for_events(
-        &self,
-        patience: Option<Duration>,
-        watched: &[BorrowedFd<'_>],
-    ) -> io::Result<Vec<bool>> {
-        let mut events = vec![PollFd::new(&self.arrivals, PollFlags::IN)];
-        events.extend(self.present.iter().map(|kitty| {
-            let writable = if kitty.has_more_to_send() {
-                PollFlags::OUT
-            } else {
-                PollFlags::empty()
-            };
-            PollFd::new(kitty, PollFlags::IN | writable)
-        }));
-        events.extend(
-            watched
-                .iter()
-                .map(|&fd| PollFd::from_borrowed_fd(fd, PollFlags::IN)),
-        );
-        let patience = patience
-            .map(Timespec::try_from)
-            .transpose()
-            .map_err(io::Error::other)?;
-        match poll(&mut events, patience.as_ref()) {
-            Ok(_) | Err(Errno::INTR) => {}
-            Err(error) => return Err(error.into()),
-        }
-        Ok(events
-            .iter()
-            .map(|event| !event.revents().is_empty())
-            .collect())
-    }
-
-    fn is_news_about_kitty(&self) -> io::Result<bool> {
-        let mut buffer = [MaybeUninit::uninit(); 4096];
-        let mut news = inotify::Reader::new(&self.arrivals, &mut buffer);
-        let mut is_about_kitty = false;
-        loop {
-            match news.next() {
-                Ok(event) => {
-                    is_about_kitty |= event.events().contains(ReadFlags::QUEUE_OVERFLOW)
-                        || event
-                            .file_name()
-                            .is_some_and(|name| self.is_kitty(OsStr::from_bytes(name.to_bytes())));
-                }
-                Err(Errno::AGAIN) => return Ok(is_about_kitty),
-                Err(Errno::INTR) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-    }
-
-    fn is_kitty(&self, name: &OsStr) -> bool {
-        self.own
-            .file_name()
-            .is_some_and(|own| without_process_id(own) == without_process_id(name))
-    }
-
-    fn look_around(&mut self) {
-        let directory = self.own.parent().unwrap_or(Path::new("/"));
-        let Ok(entries) = fs::read_dir(directory) else {
-            return;
-        };
-        let until = Instant::now() + KNOCKING_TIME;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let is_known = self.present.iter().any(|kitty| kitty.path() == path)
-                || self.arriving.iter().any(|arrival| arrival.path == path);
-            if !is_known && self.is_kitty(&entry.file_name()) && is_own_socket(&path) {
-                self.arriving.push(Arrival { path, until });
-            }
-        }
-    }
-
-    fn greet_arriving(&mut self) {
-        let now = Instant::now();
-        self.arriving
-            .retain(|arrival| match Socket::connect(&arrival.path) {
-                Ok(mut kitty) => {
-                    if let Some(request) = &self.current {
-                        kitty.offer(Rc::clone(request));
-                    }
-                    self.present.push(kitty);
-                    false
-                }
-                Err(_) => now < arrival.until,
-            });
-    }
-}
-
-fn is_own_socket(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| {
-        metadata.file_type().is_socket() && metadata.uid() == getuid().as_raw()
-    })
-}
-
-fn without_process_id(name: &OsStr) -> &[u8] {
-    let name = name.as_bytes();
-    let digits = name
-        .iter()
-        .rev()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    let (stem, _) = name.split_at(name.len() - digits);
-    if digits > 0 && stem.ends_with(b"-") {
-        stem
-    } else {
-        name
-    }
-}
-
-fn any_address() -> PathBuf {
-    env::temp_dir().join(ANY_KITTY)
-}
-
-fn parse_address(text: OsString) -> Option<PathBuf> {
-    let path = text.as_bytes().strip_prefix(b"unix:")?;
-    let path = PathBuf::from(OsString::from_vec(path.to_vec()));
-    (path.is_absolute() && path.file_name().is_some()).then_some(path)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_socket_files_are_understood() {
-        let parse = |text: &str| parse_address(text.into());
-        assert_eq!(
-            parse("unix:/tmp/cimate-1"),
-            Some(PathBuf::from("/tmp/cimate-1"))
-        );
-        for text in [
-            "",
-            "tcp:localhost:1",
-            "/tmp/cimate",
-            "unix:@cimate-1",
-            "unix:/",
-        ] {
-            assert!(parse(text).is_none(), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn every_kitty_with_the_same_setting_is_recognized() {
-        let stem = |name: &'static str| without_process_id(OsStr::new(name));
-        assert_eq!(stem("cimate-1"), stem("cimate-250476"));
-        for other in ["cimate", "cimate-x", "cimate-1.lock", "mate-1", "1"] {
-            assert_ne!(stem("cimate-1"), stem(other), "{other}");
-        }
-        assert_eq!(stem("mykitty"), b"mykitty");
-        assert_eq!(stem("kitty2"), b"kitty2");
     }
 }

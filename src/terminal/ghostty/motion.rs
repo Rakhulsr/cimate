@@ -15,7 +15,6 @@ use crate::{Error, Result, file, file::digest};
 
 const INTERVAL: Duration = Duration::from_millis(200);
 const LOOKING_INTERVAL: Duration = Duration::from_secs(1);
-// A busy Ghostty may load a frame only after the next ones were written.
 const KEPT_FRAMES: usize = 5;
 
 #[derive(Default)]

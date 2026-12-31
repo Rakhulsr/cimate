@@ -40,7 +40,6 @@ pub fn init(directory: &Path, wallpaper: Option<&Path>) -> Result<()> {
         fs::create_dir_all(data).map_err(|source| Error::access(data, source))?;
     }
     fs::create_dir_all(directory).map_err(|source| Error::access(directory, source))?;
-    // The own file marks Ghostty as set up, so it comes after everything that can be refused.
     let line = format!("config-file = ?{}", own.display());
     let is_included = add_line(&main_file(directory), &line, |line| includes(line, &own))?;
     let is_new = !own.exists() && write_if_changed(&own, settings(None).as_bytes())?;
@@ -96,7 +95,6 @@ fn own_file() -> Result<PathBuf> {
 }
 
 fn main_file(directory: &Path) -> PathBuf {
-    // Every version reads `config`, only 1.3 and newer read the other one.
     let new = directory.join("config.ghostty");
     if new.exists() {
         new
@@ -118,7 +116,6 @@ fn draw(wallpaper: &Path) -> Result<bool> {
         return Ok(false);
     }
     let png = fs::read(wallpaper).map_err(|source| Error::access(wallpaper, source))?;
-    // Ghostty loads an image again only if its path is another one.
     let name = format!("{PICTURE}{:016x}.png", digest(&png));
     let directory = data_directory()?;
     let picture = directory.join(&name);
@@ -126,7 +123,6 @@ fn draw(wallpaper: &Path) -> Result<bool> {
     let own = own_file()?;
     let previous = fs::read_to_string(&own).map_err(|source| Error::access(&own, source))?;
     let is_changed = write_if_changed(&own, settings(Some(&picture)).as_bytes())?;
-    // A Ghostty that is just starting may still load the previous one.
     forget_pictures(&directory, |other| {
         other == name || previous.contains(other)
     })

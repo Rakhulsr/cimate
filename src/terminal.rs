@@ -26,7 +26,6 @@ impl Terminal {
         )
     }
 
-    // A terminal opened from another one inherits its variables, but always sets TERM itself.
     fn named(
         term: &str,
         program: &str,
