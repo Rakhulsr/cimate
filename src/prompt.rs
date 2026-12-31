@@ -5,9 +5,11 @@ use std::{
 };
 
 use cimate::config::setup::{Answers, Choice, Question, Questions};
-use inquire::{CustomUserError, InquireError, Select, Text, validator::Validation};
+use inquire::{Confirm, CustomUserError, InquireError, Select, Text, validator::Validation};
 
 const HELP: &str = "up and down to move, enter to select, esc to cancel";
+
+const CANCELLED: &str = "cancelled, nothing was changed";
 
 pub fn can_ask() -> bool {
     io::stdin().is_terminal() && io::stdout().is_terminal() && io::stderr().is_terminal()
@@ -30,6 +32,12 @@ pub fn ask(questions: Questions) -> anyhow::Result<Answers> {
         frame_rate,
         brightness,
     })
+}
+
+pub fn confirm(question: &str) -> anyhow::Result<()> {
+    let is_confirmed = answered(Confirm::new(question).with_default(false).prompt())?;
+    anyhow::ensure!(is_confirmed, CANCELLED);
+    Ok(())
 }
 
 fn select<T: Display>(message: &str, question: Question<T>) -> anyhow::Result<Option<T>> {
@@ -72,7 +80,7 @@ where
 fn answered<T>(result: Result<T, InquireError>) -> anyhow::Result<T> {
     result.map_err(|error| match error {
         InquireError::OperationCanceled | InquireError::OperationInterrupted => {
-            anyhow::anyhow!("setup cancelled, nothing was changed")
+            anyhow::anyhow!("{CANCELLED}")
         }
         error => error.into(),
     })

@@ -1,4 +1,6 @@
 mod show;
+mod uninstall;
+mod wait;
 
 use std::{
     env,
@@ -27,10 +29,13 @@ use crate::{
     wallpaper::{self, Size, data_directory},
 };
 use show::{draw, name_own_terminal, present};
+pub use uninstall::{Program, traces, uninstall};
+pub use wait::wait;
 
 pub struct Installed {
     pub settings: PathBuf,
     pub terminal: PathBuf,
+    pub resumes: bool,
 }
 
 pub fn questions(terminal: Terminal) -> Result<Option<Questions>> {
@@ -65,19 +70,22 @@ pub fn init(terminal: Terminal, answers: Option<Answers>) -> Result<Installed> {
     let _turn = wait_for_other_commands()?;
     config::migrate(&directories)?;
     let settings = Answers::save(answers, &directories)?;
-    match terminal {
+    let program = env::current_exe().map_err(Error::Program)?;
+    let resumes = match terminal {
         Terminal::Kitty => {
-            let program = env::current_exe().map_err(Error::Program)?;
             kitty::init(&directory, &wallpaper, &program)?;
+            true
         }
         Terminal::Ghostty => {
             let is_on = State::load()?.power == Power::On;
             ghostty::init(&directory, is_on.then_some(wallpaper.as_path()))?;
+            ghostty::service::install(&program)?
         }
-    }
+    };
     Ok(Installed {
         settings,
         terminal: directory,
+        resumes,
     })
 }
 
@@ -118,7 +126,7 @@ pub fn resume() -> Result<()> {
     }
     match state.image {
         Some(image) if !player::is_running()? => {
-            player::launch(&image, None, false, Some(&Kitties::own_address()?))
+            player::launch(&image, None, false, Some(&Kitties::own_address()?)).map(drop)
         }
         _ => Ok(()),
     }
@@ -156,7 +164,7 @@ pub fn on() -> Result<()> {
     let kitty = kitty::restore_background(&wallpaper)?;
     match state.image {
         Some(image) if kitty.is_some() || ghostty::running()?.is_some() => {
-            player::launch(&image, None, false, kitty.as_deref())
+            player::launch(&image, None, false, kitty.as_deref()).map(drop)
         }
         _ => Ok(()),
     }

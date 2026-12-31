@@ -1,7 +1,10 @@
 pub mod motion;
+pub mod openings;
 mod process;
+pub mod service;
 
 use std::{
+    collections::HashSet,
     env,
     fmt::Write,
     fs,
@@ -14,10 +17,13 @@ use crate::{
     Error, Result,
     config::base_directory,
     file::digest,
-    terminal::{add_line, write_if_changed},
+    terminal::{add_line, traces_of_line, write_if_changed},
+    trace::Trace,
     wallpaper::data_directory,
 };
 
+const MAIN_FILES: [&str; 2] = ["config.ghostty", "config"];
+const OWN_FILE: &str = "ghostty.conf";
 const PICTURE: &str = "ghostty-";
 
 pub fn config_directory() -> Result<PathBuf> {
@@ -48,6 +54,17 @@ pub fn init(directory: &Path, wallpaper: Option<&Path>) -> Result<()> {
         reload()?;
     }
     Ok(())
+}
+
+pub fn traces() -> Result<Vec<Trace>> {
+    let (directory, own) = (config_directory()?, own_file()?);
+    let mut traces = Vec::new();
+    for name in MAIN_FILES {
+        let file = directory.join(name);
+        traces.extend(traces_of_line(&file, |line| includes(line, &own))?);
+    }
+    traces.extend(service::traces()?);
+    Ok(traces)
 }
 
 pub fn is_set_up() -> Result<bool> {
@@ -90,17 +107,18 @@ pub fn running() -> Result<Option<OwnedFd>> {
     process::first(&config_directory()?).map_err(Error::Ghostty)
 }
 
+pub fn processes() -> Result<HashSet<PathBuf>> {
+    let open = process::all(&config_directory()?).map_err(Error::Ghostty)?;
+    Ok(open.into_iter().map(|ghostty| ghostty.directory).collect())
+}
+
 fn own_file() -> Result<PathBuf> {
-    Ok(data_directory()?.join("ghostty.conf"))
+    Ok(data_directory()?.join(OWN_FILE))
 }
 
 fn main_file(directory: &Path) -> PathBuf {
-    let new = directory.join("config.ghostty");
-    if new.exists() {
-        new
-    } else {
-        directory.join("config")
-    }
+    let [new, old] = MAIN_FILES.map(|name| directory.join(name));
+    if new.exists() { new } else { old }
 }
 
 fn includes(line: &str, own: &Path) -> bool {

@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use assert_cmd::Command;
 use rustix::{
     fs::OFlags,
     pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
@@ -57,6 +58,10 @@ impl Terminal {
     }
 
     pub fn run(sandbox: &Sandbox, arguments: &[&str]) -> Self {
+        Self::open(&sandbox.cimate(arguments))
+    }
+
+    pub fn open(isolated: &Command) -> Self {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         grantpt(&master).unwrap();
         unlockpt(&master).unwrap();
@@ -87,7 +92,6 @@ impl Terminal {
             }
         });
 
-        let isolated = sandbox.cimate(arguments);
         let child = {
             let mut command = process::Command::new(isolated.get_program());
             command.args(isolated.get_args());

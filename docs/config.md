@@ -1,40 +1,83 @@
 # Configuration
 
-[Where the settings are](#where-the-settings-are) | [All settings](#all-settings) | [Themes](#themes) | [Size of the wallpaper](#size-of-the-wallpaper) | [Moving wallpapers](#moving-wallpapers) | [Other files](#other-files)
+All settings are in one file, `~/.config/cimate/config.toml`. Kitty and Ghostty both follow it. `cimate init` creates it with a comment above every setting. Every line is optional, and a setting that is left out keeps its default.
 
-## Where the settings are
+- [Change a setting](#change-a-setting)
+- [Example](#example)
+- [Themes](#themes)
+- [Common changes](#common-changes)
+- [All settings](#all-settings)
+- [Where the file is](#where-the-file-is)
 
-The settings are in `~/.config/cimate/config.toml`, or `$XDG_CONFIG_HOME/cimate/config.toml` if that is set. Everything works without the file. There are three ways to change it.
+## Change a setting
 
-**Answer questions.** `cimate init` asks for the theme, the wallpaper size, the fps and the brightness, writes the file with a comment for every value and sets up the terminal it runs in, [Kitty](kitty.md#what-cimate-init-changes) or [Ghostty](ghostty.md#what-cimate-init-ghostty-changes):
+**In the file.** Open it in any editor, change a value and save. The wallpaper is drawn again in every open window. This needs one `cimate convert` after the setup, because the [background process](how-it-works.md#the-background-process) that notices the change starts with it. After a mistake in the file the wallpaper stays as it was, and `cimate config` names the line.
 
-```
-$ cimate init
-? Theme
-> default - small characters in the colors of the image (recommended)
-  airy - room between the characters
-  chunky - large characters
-  mono - one color, green
-```
-
-Up, down and enter choose; Esc or Ctrl+C leaves every file as it was. If `config.toml` exists and a second terminal is set up, nothing is asked: both terminals use the same file. It can be run again at any time: the current values are preselected, and only the answers that differ are written. Without a terminal it asks nothing and keeps the settings, or uses the defaults.
-
-**Edit the file.** Save it in any editor and the wallpaper changes in every open window, without converting again.
-
-- This needs one `cimate convert` after `cimate init`, because a [background process](kitty.md#the-background-process) watches the file.
-- Every line may be left out. A save that changes no value does nothing.
-- After a misspelled name or a value outside its range the wallpaper stays as it was. The line with the mistake is named in `~/.local/share/cimate/player.log`.
-
-**Use the shell.** These commands change one value in the file and redraw the last image:
+**In the shell.** Three settings have a command that writes the file for you:
 
 ```sh
-cimate config                    # show the current values
 cimate config brightness 30
 cimate config size 2560x1440
 cimate config fps 5
 ```
 
-A `config.toml` in the folder of the `cimate` program is used instead of the one in `~/.config/cimate`.
+`cimate config` alone prints their current values and the last image:
+
+```
+$ cimate config
+brightness 30
+size 2560x1440
+fps 5
+image /home/you/Pictures/wallpaper.jpg
+```
+
+**With questions.** `cimate init` asks for the theme, the size, the frames per second and the brightness. You can run it again at any time. Your current values are preselected, and Esc leaves every file as it was.
+
+## Example
+
+This file starts from the `airy` theme, moves its characters closer together and makes the wallpaper brighter than the default:
+
+```toml
+theme = "airy"
+
+[wallpaper]
+size = "2560x1440"
+
+[ascii]
+spacing = 2
+
+[color]
+brightness = 30
+```
+
+## Themes
+
+A theme is a set of values to start from. A value that you write in `config.toml` replaces the one of the theme.
+
+| `default` | `airy` |
+|:-:|:-:|
+| ![Small characters in the colors of the image](images/theme-default.png) | ![Characters with room between them](images/theme-airy.png) |
+| small characters in the colors of the image | `spacing = 3`, `dark_cutoff = 5` |
+| **`chunky`** | **`mono`** |
+| ![Large characters](images/theme-chunky.png) | ![Green characters](images/theme-mono.png) |
+| `pixel_size = 3` | `charset = "detailed"`, `mode = "mono"`, `tint = "#33FF99"`, `contrast = 1.2` |
+
+The pictures are brighter than the default, which is low to keep text readable.
+
+In the file written by `cimate init` the values that belong to a theme are commented out. Remove the `# ` before a line to use it.
+
+## Common changes
+
+| You want | Write in `config.toml` |
+|:--|:--|
+| text that is easier to read | `brightness = 10` under `[color]` |
+| a wallpaper without colors | `mode = "grayscale"` under `[color]` |
+| all characters in one color of your choice | `mode = "mono"` and `tint = "#FF8800"` under `[color]` |
+| the background color of your terminal behind the characters | `background = "terminal"` under `[color]` |
+| larger characters | `pixel_size = 2` under `[ascii]` |
+| your own characters, from dark to bright | `custom_chars = " .:-=+*#%@"` under `[ascii]` |
+| the whole image instead of cropped edges | `fit = "contain"` under `[layout]` |
+| a video that uses less processor time | `fps = 5` under `[wallpaper]` |
 
 ## All settings
 
@@ -42,8 +85,8 @@ A `config.toml` in the folder of the `cimate` program is used instead of the one
 |:--|:--|:--|:--|
 | `theme` | `"default"`, `"airy"`, `"chunky"`, `"mono"` | `"default"` | The look to start from, see [Themes](#themes) |
 | **`[wallpaper]`** | | | |
-| `size` | `"WIDTHxHEIGHT"`, from `640x360` to `7680x4320` | `"1920x1080"` | Size of the wallpaper in pixels. Use the resolution of the screen |
-| `fps` | `1` to `30` | `10` | Frames per second of a [moving wallpaper](#moving-wallpapers). Fewer cost less processor time |
+| `size` | `"WIDTHxHEIGHT"`, from `640x360` to `7680x4320` | `"1920x1080"` | Size of the wallpaper in pixels, best the resolution of the screen. A larger one takes longer to draw. Videos are drawn at `1280x720` or smaller |
+| `fps` | `1` to `30` | `10` | Frames per second of a video. Fewer cost less processor time. [Ghostty](ghostty.md#limits) shows at most 5 |
 | **`[ascii]`** | | | |
 | `charset` | `"minimal"`, `"standard"`, `"detailed"`, `"blocks"` | `"standard"` | Which characters are used. `minimal` has five, `blocks` only the densest, `detailed` uses all of them in even areas too |
 | `custom_chars` | printable ASCII characters | not set | Your own characters from dark to bright, used instead of `charset` |
@@ -65,62 +108,14 @@ A `config.toml` in the folder of the `cimate` program is used instead of the one
 
 However large `pixel_size`, `spacing` and `padding` are, at least one character is drawn. The font and the position of the image cannot be changed.
 
-## Themes
+## Where the file is
 
-The themes are built in and chosen in `config.toml`:
+`cimate` uses the first file it finds:
 
-```toml
-theme = "airy"
+1. `config.toml` in the folder of the `cimate` program
+2. `$XDG_CONFIG_HOME/cimate/config.toml`, if that variable is set
+3. `~/.config/cimate/config.toml`
 
-[ascii]
-spacing = 5
-```
+The first one is for a program that you carry with its settings. `cimate uninstall` does not delete it.
 
-| Theme | Differs from the defaults above in |
-|:--|:--|
-| `default` | nothing |
-| `airy` | `spacing = 3`, `dark_cutoff = 5` |
-| `chunky` | `pixel_size = 3` |
-| `mono` | `charset = "detailed"`, `mode = "mono"`, `tint = "#33FF99"`, `contrast = 1.2` |
-
-A value written in `config.toml` replaces the one of the theme, so the example is `airy` with a spacing of 5. In the file written by `cimate init` those values are commented out; remove the `# ` before a line to use it.
-
-## Size of the wallpaper
-
-The wallpaper always covers the whole window. The terminal scales it and crops the edges around the center, following the window while it is resized. The image is first cropped the same way to the shape of `size`, or shown whole with `fit = "contain"`.
-
-With the default `pixel_size` and `spacing` a glyph is 4x8 pixels of the wallpaper, so `1920x1080` holds 480 x 135 glyphs. The terminal scales the glyphs together with the picture.
-
-A larger `size` takes longer to draw and makes a larger file.
-
-## Moving wallpapers
-
-A video, animated GIF or animated WebP is drawn frame by frame by one background process:
-
-- It shows at most `fps` frames per second, at `size` but no larger than `1280x720`. The other settings apply as usual.
-- [Ghostty](ghostty.md#differences-from-kitty) shows at most 5 frames per second.
-- It moves in every open window of the terminals that are set up, also in one opened later. A Kitty that was started before the first `cimate init` has to be restarted.
-- When the last window is closed the process ends. The video starts again from the beginning when [Kitty](kitty.md#the-background-process) is opened. After opening only [Ghostty](ghostty.md#differences-from-kitty), run `cimate off` and `cimate on` to start it.
-- It is replaced when `cimate convert` is given another file.
-- If it stops on its own, the reason is in `~/.local/share/cimate/player.log`.
-
-The first round is drawn while it plays and stored in `$XDG_CACHE_HOME/cimate`, `~/.cache/cimate` by default. After that `ffmpeg` ends and the stored frames are shown again and again, which costs far less. They are also used the next time the same file is converted with the same settings.
-
-Only the last moving wallpaper is stored, up to 256 MB. That is about three minutes of video with the default settings, and less with a higher `brightness`, `size` or `fps`. A longer one is drawn anew all the time, with `ffmpeg` running. The folder can be deleted at any time.
-
-## Other files
-
-| Path | What it holds |
-|:--|:--|
-| `~/.local/share/cimate/wallpaper.png` | the wallpaper, for a video its first frame |
-| `~/.local/share/cimate/state` | the path of the last image, and whether `cimate` is off |
-| `~/.local/share/cimate/empty.png` | what `cimate off` shows in a Kitty it can only reach through `kitten` |
-| `~/.local/share/cimate/ghostty.conf` | what Ghostty reads, once it is set up |
-| `~/.local/share/cimate/ghostty-*.png` | the wallpaper and the one before it, for Ghostty |
-| `$XDG_RUNTIME_DIR/cimate` | the latest frames of a moving wallpaper, for Ghostty |
-| `~/.local/share/cimate/player.log` | why the background process could not apply a save or stopped |
-| `~/.cache/cimate` | the frames of the last moving wallpaper |
-
-`$XDG_DATA_HOME` and `$XDG_CACHE_HOME` replace `~/.local/share` and `~/.cache` if they are set.
-
-Settings of version 0.2.0 in `~/.config/cimate/config` are moved to `config.toml` once, and the old file becomes `config.bak`.
+Settings of version 0.2.0, in `~/.config/cimate/config`, are moved to `config.toml` once. The old file becomes `config.bak`.

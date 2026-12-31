@@ -11,10 +11,16 @@ use super::program;
 const PATIENCE: Duration = Duration::from_secs(30);
 const GHOSTTY: &str = r#"#!/bin/sh
 /usr/bin/sleep "$STARTS_IN"
+read_config() {
+    own="$XDG_CONFIG_HOME/../data/cimate/ghostty.conf"
+    if [ -e "$own" ]; then /usr/bin/cat "$own" >/dev/null; fi
+}
 note() {
+    read_config
     if [ -e "$XDG_CONFIG_HOME/../run/cimate/ghostty.conf" ]; then echo moving; else echo still; fi
 }
 trap 'note >>"$0.log"' USR2
+read_config
 : >"$0.ready"
 while [ -e "$0.ready" ]; do /usr/bin/sleep 0.02; done
 "#;

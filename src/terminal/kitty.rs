@@ -14,15 +14,16 @@ use image::DynamicImage;
 
 use crate::{
     Error, Result,
-    config::base_directory,
-    terminal::{Terminal, add_line, write_if_changed},
+    config::{BASE_DIRECTORIES, base_directory},
+    terminal::{Terminal, add_line, traces_of_line, write_if_changed},
+    trace::Trace,
     wallpaper::{self, Encoding},
 };
 use kitties::Kitties;
 
+const MAIN_FILE: &str = "kitty.conf";
 const OWN_FILE: &str = "cimate.conf";
 const RESUME: &str = "cimate.sh";
-const BASE_DIRECTORIES: [&str; 3] = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"];
 
 pub fn config_directory() -> Result<PathBuf> {
     match env::var_os("KITTY_CONFIG_DIRECTORY") {
@@ -43,11 +44,27 @@ pub fn init(directory: &Path, wallpaper: &Path, program: &Path) -> Result<()> {
     make_executable(&resume).map_err(|source| Error::access(&resume, source))?;
     write_if_changed(&directory.join(OWN_FILE), settings(wallpaper).as_bytes())?;
     add_line(
-        &directory.join("kitty.conf"),
+        &directory.join(MAIN_FILE),
         &format!("include {OWN_FILE}"),
-        |line| line.split_whitespace().eq(["include", OWN_FILE]),
+        includes_own_file,
     )
     .map(drop)
+}
+
+pub fn traces() -> Result<Vec<Trace>> {
+    let directory = config_directory()?;
+    let mut traces = traces_of_line(&directory.join(MAIN_FILE), includes_own_file)?;
+    traces.extend(
+        [OWN_FILE, RESUME]
+            .map(|name| directory.join(name))
+            .into_iter()
+            .filter_map(Trace::file),
+    );
+    Ok(traces)
+}
+
+fn includes_own_file(line: &str) -> bool {
+    line.split_whitespace().eq(["include", OWN_FILE])
 }
 
 fn make_executable(path: &Path) -> io::Result<()> {

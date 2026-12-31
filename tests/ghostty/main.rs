@@ -4,6 +4,7 @@
 mod ghostty;
 #[path = "../sandbox/mod.rs"]
 mod sandbox;
+mod service;
 mod setup;
 mod showing;
 mod window;

@@ -28,11 +28,12 @@ use crate::{
     wallpaper,
 };
 use film::Shelf;
+pub use film::cache_directory;
 use launch::{BACKGROUND_PROCESS, DRAWN_WITH, MOVING};
 pub use launch::{is_background_process, launch};
 use pace::next_due;
 use turn::Turn;
-pub use turn::is_running;
+pub use turn::{is_running, running};
 
 pub fn stop() -> Result<()> {
     let _turn = Turn::take()?;
@@ -255,7 +256,7 @@ impl Player<'_> {
     }
 }
 
-fn report(error: &Error) {
+pub(crate) fn report(error: &Error) {
     let reasons: Vec<String> =
         iter::successors(Some(error as &dyn error::Error), |reason| reason.source())
             .map(ToString::to_string)

@@ -102,6 +102,9 @@ fn overlay(theme: &mut DocumentMut, own: &DocumentMut) {
     }
 }
 
+pub(crate) const BASE_DIRECTORIES: [&str; 3] =
+    ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"];
+
 pub(crate) fn base_directory(variable: &str, under_home: &str) -> Result<PathBuf> {
     let absolute = |name| {
         env::var_os(name)

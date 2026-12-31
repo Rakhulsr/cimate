@@ -8,6 +8,7 @@ pub mod player;
 pub mod state;
 pub mod terminal;
 pub mod theme;
+pub mod trace;
 pub mod wallpaper;
 
 pub use error::{Error, Result};

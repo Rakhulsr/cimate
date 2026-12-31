@@ -140,10 +140,14 @@ impl Desk {
     }
 
     pub fn is_player_waiting(&self) -> bool {
-        let player = self.player().unwrap().to_string();
+        Self::waits_for_commands(self.player().unwrap())
+    }
+
+    pub fn waits_for_commands(process: u32) -> bool {
+        let process = process.to_string();
         let locks = fs::read_to_string("/proc/locks").unwrap();
         locks.lines().any(|line| {
-            line.contains("-> FLOCK") && line.split_whitespace().any(|word| word == player)
+            line.contains("-> FLOCK") && line.split_whitespace().any(|word| word == process)
         })
     }
 

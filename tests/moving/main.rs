@@ -13,6 +13,7 @@ mod program;
 mod restart;
 mod saves;
 mod settings;
+mod startup;
 mod still;
 mod switch;
 mod windows;
