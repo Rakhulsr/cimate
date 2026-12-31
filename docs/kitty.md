@@ -4,6 +4,8 @@
 
 ## What `cimate init` changes
 
+Run it inside Kitty, or run `cimate init kitty` in any terminal. In a terminal that is neither Kitty nor Ghostty, `cimate init` sets up Kitty.
+
 It writes `config.toml`, the one beside the program if there is one, and moves settings of version 0.2.0 into it. A file that would stay the same is not written. It draws nothing itself; a running [background process](#the-background-process) applies what it wrote.
 
 For Kitty it works in `$KITTY_CONFIG_DIRECTORY`, or `~/.config/kitty` by default:
@@ -41,9 +43,9 @@ While Kitty is open, one background process keeps a video moving in every Kitty 
 
 ## Troubleshooting
 
-**`cannot reach Kitty; run cimate init, close every Kitty window and open it again`.** Kitty opens the socket that a video needs only when it starts. Closing one window is not enough while others of the same Kitty are open. The message also appears when a video is converted in another terminal.
+**`cannot reach Kitty; run cimate init kitty, close every Kitty window and open it again`.** Kitty opens the socket that a video needs only when it starts. Closing one window is not enough while others of the same Kitty are open. The message also appears when a video is converted in another terminal.
 
-**`wallpaper saved to ..., but Kitty did not accept it`.** Kitty does not allow remote control. Run `cimate init` and restart Kitty. If it stays, a line after `include cimate.conf` in `kitty.conf` may replace `allow_remote_control` or `remote_control_password`.
+**`wallpaper saved to ..., but Kitty did not accept it`.** Kitty does not allow remote control. Run `cimate init kitty` and restart Kitty. If it stays, a line after `include cimate.conf` in `kitty.conf` may replace `allow_remote_control` or `remote_control_password`.
 
 **`cannot run kitten`.** `kitten` comes with Kitty and has to be in `PATH`.
 
@@ -51,7 +53,7 @@ While Kitty is open, one background process keeps a video moving in every Kitty 
 
 **Saving `config.toml` changes nothing.** Look at `~/.local/share/cimate/player.log`: it names the line with the mistake, or says that the image was moved or deleted. If it is empty, run `cimate convert` again.
 
-**A video does not move after Kitty was closed or the computer restarted.** Settings written by version 0.2.1 or older do not start it again. Run `cimate init` once with the current version, close every Kitty window and open it again.
+**A video does not move after Kitty was closed or the computer restarted.** Settings written by version 0.2.1 or older do not start it again. Run `cimate init kitty` once with the current version, close every Kitty window and open it again.
 
 **A new version behaves like the old one.** The process of the old version keeps running after an update. Run `cimate convert` again to replace it.
 

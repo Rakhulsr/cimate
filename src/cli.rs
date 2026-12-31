@@ -20,7 +20,9 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
-    #[command(about = "Choose the settings and set up Kitty, or Ghostty if it is named")]
+    #[command(
+        about = "Choose the settings and set up the terminal you are using, or the one that is named"
+    )]
     Init { terminal: Option<Terminal> },
     #[command(about = "Set an image or a video as ASCII art background")]
     Convert { image_path: PathBuf },

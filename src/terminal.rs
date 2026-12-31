@@ -16,7 +16,7 @@ pub enum Terminal {
 }
 
 impl Terminal {
-    pub fn current() -> Option<Self> {
+    pub fn current() -> Result<Option<Self>> {
         let variable = |name| env::var(name).unwrap_or_default();
         Self::named(
             &variable("TERM"),
@@ -31,14 +31,19 @@ impl Terminal {
         program: &str,
         has_kitty_window: bool,
         has_ghostty_resources: bool,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>> {
         if term.contains("ghostty") {
-            Some(Self::Ghostty)
-        } else if term.contains("kitty") || has_kitty_window {
-            Some(Self::Kitty)
-        } else {
-            let is_ghostty = program == "ghostty" || (program == "tmux" && has_ghostty_resources);
-            is_ghostty.then_some(Self::Ghostty)
+            return Ok(Some(Self::Ghostty));
+        }
+        if term.contains("kitty") {
+            return Ok(Some(Self::Kitty));
+        }
+        let is_ghostty = program == "ghostty" || (program == "tmux" && has_ghostty_resources);
+        match (has_kitty_window, is_ghostty) {
+            (true, true) => Err(Error::UnclearTerminal),
+            (true, false) => Ok(Some(Self::Kitty)),
+            (false, true) => Ok(Some(Self::Ghostty)),
+            (false, false) => Ok(None),
         }
     }
 }
@@ -121,10 +126,18 @@ mod tests {
             ("foot", "", false, false, None),
         ] {
             assert_eq!(
-                Terminal::named(term, program, has_kitty_window, has_ghostty_resources),
+                Terminal::named(term, program, has_kitty_window, has_ghostty_resources).unwrap(),
                 expected,
                 "{term} {program} {has_kitty_window} {has_ghostty_resources}"
             );
+        }
+    }
+
+    #[test]
+    fn signs_of_two_terminals_are_not_guessed_from() {
+        for (term, program) in [("xterm-256color", "ghostty"), ("tmux-256color", "tmux")] {
+            let terminal = Terminal::named(term, program, true, true);
+            assert!(matches!(terminal, Err(Error::UnclearTerminal)), "{term}");
         }
     }
 }

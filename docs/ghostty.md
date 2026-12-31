@@ -22,7 +22,7 @@ For Ghostty it works in `$XDG_CONFIG_HOME/ghostty`, or `~/.config/ghostty` by de
 
 The included file names the wallpaper and lets it cover the window. It holds no settings of `cimate`, and nothing else in your config is changed. `cimate` replaces it with every new wallpaper and tells the open Ghostty windows to reload their configuration. While `cimate` is on, it wins over a `background-image` of your own; after `cimate off` yours is shown again.
 
-Plain `cimate init` sets up Kitty. Inside Ghostty it stops without changing anything, so that the wrong terminal is not set up by mistake.
+Inside Ghostty plain `cimate init` does the same. The name is needed only in another terminal.
 
 ## Differences from Kitty
 
@@ -42,7 +42,9 @@ The frames for Ghostty are kept in memory, in `$XDG_RUNTIME_DIR/cimate`. Without
 
 ## Troubleshooting
 
-**`this terminal is Ghostty`.** Run `cimate init ghostty`, or `cimate init kitty` if you want to set up Kitty from here.
+**`Ghostty is not set up yet`.** `cimate convert` was run in Ghostty before `cimate init`. Run `cimate init ghostty`, then convert again.
+
+**`cannot tell whether this terminal is Kitty or Ghostty`.** One terminal was opened from the other and `TERM` was changed, so the signs of both are present. Nothing was changed. Run `cimate init kitty` or `cimate init ghostty`.
 
 **The wallpaper does not appear.** A `config-file` after the line of `cimate` may set another `background-image`. A Ghostty started with another `XDG_CONFIG_HOME` than the shell that ran `cimate` does not read the wallpaper.
 

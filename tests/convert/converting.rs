@@ -93,7 +93,7 @@ fn a_moving_wallpaper_without_a_way_to_reach_kitty_changes_nothing() {
         .assert()
         .code(1)
         .stdout(predicate::str::is_empty())
-        .stderr(predicate::str::contains("cimate init"));
+        .stderr(predicate::str::contains("cimate init kitty"));
     assert!(!sandbox.wallpaper().exists());
     assert!(!sandbox.state().exists());
     assert!(sandbox.kitten_arguments().is_empty());
@@ -137,7 +137,7 @@ fn a_refusing_kitty_keeps_the_wallpaper_and_says_what_to_do() {
         .convert(STILL)
         .assert()
         .code(1)
-        .stderr(predicate::str::contains("cimate init"));
+        .stderr(predicate::str::contains("cimate init kitty"));
     assert!(sandbox.wallpaper().exists());
 }
 

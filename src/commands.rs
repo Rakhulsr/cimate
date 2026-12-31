@@ -1,3 +1,5 @@
+mod show;
+
 use std::{
     env,
     fs::{self, File},
@@ -16,7 +18,6 @@ use crate::{
         setup::{Answers, Questions},
         source::Directories,
     },
-    decoder::{self, Source},
     player,
     state::{Power, State},
     terminal::{
@@ -25,6 +26,7 @@ use crate::{
     },
     wallpaper::{self, Size, data_directory},
 };
+use show::{draw, name_own_terminal, present};
 
 pub struct Installed {
     pub settings: PathBuf,
@@ -43,12 +45,14 @@ pub fn questions(terminal: Terminal) -> Result<Option<Questions>> {
 }
 
 pub fn choose_terminal(asked: Option<Terminal>) -> Result<Terminal> {
-    match asked {
-        Some(Terminal::Ghostty) => ghostty::check_installed().map(|()| Terminal::Ghostty),
-        Some(Terminal::Kitty) => Ok(Terminal::Kitty),
-        None if Terminal::current() == Some(Terminal::Ghostty) => Err(Error::InsideGhostty),
-        None => Ok(Terminal::Kitty),
+    let terminal = match asked {
+        Some(terminal) => terminal,
+        None => Terminal::current()?.unwrap_or(Terminal::Kitty),
+    };
+    if terminal == Terminal::Ghostty {
+        ghostty::check_installed()?;
     }
+    Ok(terminal)
 }
 
 pub fn init(terminal: Terminal, answers: Option<Answers>) -> Result<Installed> {
@@ -85,14 +89,14 @@ pub fn convert(image_path: &Path) -> Result<()> {
     let _turn = wait_for_other_commands()?;
     config::migrate(&directories)?;
     let image = path::absolute(image_path).map_err(|source| Error::access(image_path, source))?;
-    let drawn = draw(image_path, Config::load(&directories)?)?;
+    let drawn = draw(image_path, Config::load(&directories)?).map_err(name_own_terminal)?;
     let power = State::load()?.power;
     let remember = |power| {
         let image = Some(image.clone());
         State { image, power }.save()
     };
     remember(power)?;
-    let is_shown = present(&drawn, &image);
+    let is_shown = present(&drawn, &image).map_err(name_own_terminal);
     if power == Power::On {
         return is_shown;
     }
@@ -207,7 +211,7 @@ fn change(change: Change) -> Result<()> {
     }
     match draw(&image, config) {
         Err(Error::NoKittySocket) => Ok(()),
-        drawn => present(&drawn?, &image),
+        drawn => present(&drawn?, &image).map_err(name_own_terminal),
     }
 }
 
@@ -221,66 +225,4 @@ pub(crate) fn wait_for_other_commands() -> Result<File> {
             Ok(lock)
         })
         .map_err(|source| Error::access(&path, source))
-}
-
-struct Drawn {
-    wallpaper: PathBuf,
-    config: Config,
-    moves: bool,
-}
-
-fn draw(image_path: &Path, config: Config) -> Result<Drawn> {
-    let wallpaper = wallpaper::default_path()?;
-    let source = decoder::open(image_path, &config.while_moving())?;
-    let needs_socket = !ghostty::is_set_up()? || kitty::is_inside_kitty_without_socket();
-    if needs_socket && matches!(source, Source::Moving(_)) {
-        Kitties::own_address()?;
-    }
-    let (picture, moves) = wallpaper::compose(source, image_path, &config)?;
-    player::stop()?;
-    wallpaper::save(&picture, &wallpaper)?;
-    Ok(Drawn {
-        wallpaper,
-        config,
-        moves,
-    })
-}
-
-fn present(drawn: &Drawn, image_path: &Path) -> Result<()> {
-    if ghostty::is_set_up()? {
-        return present_everywhere(drawn, image_path);
-    }
-    let is_shown = kitty::set_background(&drawn.wallpaper);
-    if drawn.moves {
-        is_shown?;
-        let kitty = Kitties::own_address()?;
-        return player::launch(image_path, Some(&drawn.config), true, Some(&kitty));
-    }
-    let _ = kitty::share_background(&drawn.wallpaper);
-    if Kitties::can_reach_own()
-        && let Ok(kitty) = Kitties::own_address()
-    {
-        let _ = player::launch(image_path, Some(&drawn.config), false, Some(&kitty));
-    }
-    is_shown
-}
-
-fn present_everywhere(drawn: &Drawn, image_path: &Path) -> Result<()> {
-    ghostty::show(&drawn.wallpaper)?;
-    let kitty = kitty::restore_background(&drawn.wallpaper).map_err(|error| match error {
-        Error::FrameRefused { .. } => Error::KittyRefused {
-            image: drawn.wallpaper.clone(),
-        },
-        error => error,
-    })?;
-    if kitty.is_none() && ghostty::running()?.is_none() {
-        return Ok(());
-    }
-    let launched = player::launch(
-        image_path,
-        Some(&drawn.config),
-        drawn.moves,
-        kitty.as_deref(),
-    );
-    if drawn.moves { launched } else { Ok(()) }
 }

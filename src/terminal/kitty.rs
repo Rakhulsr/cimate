@@ -107,7 +107,7 @@ pub fn clear_background() -> Result<usize> {
 
 pub fn is_inside_kitty_without_socket() -> bool {
     env::var_os("KITTY_WINDOW_ID").is_some()
-        && Terminal::current() == Some(Terminal::Kitty)
+        && !matches!(Terminal::current(), Ok(Some(Terminal::Ghostty)))
         && Kitties::own_address().is_err()
 }
 

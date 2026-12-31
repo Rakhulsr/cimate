@@ -24,7 +24,9 @@ pub enum Error {
     Ffmpeg(#[source] io::Error),
     #[error("cannot play {}: {reason}", .path.display())]
     Video { path: PathBuf, reason: String },
-    #[error("cannot reach Kitty; run `cimate init`, close every Kitty window and open it again")]
+    #[error(
+        "cannot reach Kitty; run `cimate init kitty`, close every Kitty window and open it again"
+    )]
     NoKittySocket,
     #[error("lost the connection to Kitty")]
     Kitty(#[source] io::Error),
@@ -52,13 +54,15 @@ pub enum Error {
     #[error("no wallpaper yet, run `cimate convert <IMAGE_PATH>`")]
     NoWallpaper,
     #[error(
-        "cimate is off, but Kitty did not remove the wallpaper; run `cimate init` and restart Kitty"
+        "cimate is off, but Kitty did not remove the wallpaper; run `cimate init kitty` and restart Kitty"
     )]
     WallpaperKept,
     #[error(
-        "this terminal is Ghostty; run `cimate init ghostty` to set it up, or `cimate init kitty` for Kitty"
+        "cannot tell whether this terminal is Kitty or Ghostty; run `cimate init kitty` or `cimate init ghostty`"
     )]
-    InsideGhostty,
+    UnclearTerminal,
+    #[error("Ghostty is not set up yet; run `cimate init ghostty` first")]
+    GhosttyNotSetUp,
     #[error("cannot find Ghostty, install it first")]
     NoGhostty,
     #[error("cannot tell Ghostty about the wallpaper")]
@@ -66,7 +70,7 @@ pub enum Error {
     #[error("cannot run kitten")]
     Kitten(#[source] io::Error),
     #[error(
-        "wallpaper saved to {}, but Kitty did not accept it; run `cimate init` and restart Kitty",
+        "wallpaper saved to {}, but Kitty did not accept it; run `cimate init kitty` and restart Kitty",
         .image.display()
     )]
     KittyRefused { image: PathBuf },

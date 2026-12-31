@@ -6,7 +6,7 @@
 
 The settings are in `~/.config/cimate/config.toml`, or `$XDG_CONFIG_HOME/cimate/config.toml` if that is set. Everything works without the file. There are three ways to change it.
 
-**Answer questions.** `cimate init` asks for the theme, the wallpaper size, the fps and the brightness, writes the file with a comment for every value and [sets up Kitty](kitty.md#what-cimate-init-changes), or [Ghostty](ghostty.md) with `cimate init ghostty`:
+**Answer questions.** `cimate init` asks for the theme, the wallpaper size, the fps and the brightness, writes the file with a comment for every value and sets up the terminal it runs in, [Kitty](kitty.md#what-cimate-init-changes) or [Ghostty](ghostty.md#what-cimate-init-ghostty-changes):
 
 ```
 $ cimate init
@@ -87,9 +87,9 @@ A value written in `config.toml` replaces the one of the theme, so the example i
 
 ## Size of the wallpaper
 
-The wallpaper always covers the whole window. Kitty scales it and crops the edges around the center, following the window while it is resized. The image is first cropped the same way to the shape of `size`, or shown whole with `fit = "contain"`.
+The wallpaper always covers the whole window. The terminal scales it and crops the edges around the center, following the window while it is resized. The image is first cropped the same way to the shape of `size`, or shown whole with `fit = "contain"`.
 
-With the default `pixel_size` and `spacing` a glyph is 4x8 pixels of the wallpaper, so `1920x1080` holds 480 x 135 glyphs. Kitty scales the glyphs together with the picture.
+With the default `pixel_size` and `spacing` a glyph is 4x8 pixels of the wallpaper, so `1920x1080` holds 480 x 135 glyphs. The terminal scales the glyphs together with the picture.
 
 A larger `size` takes longer to draw and makes a larger file.
 
@@ -99,8 +99,8 @@ A video, animated GIF or animated WebP is drawn frame by frame by one background
 
 - It shows at most `fps` frames per second, at `size` but no larger than `1280x720`. The other settings apply as usual.
 - [Ghostty](ghostty.md#differences-from-kitty) shows at most 5 frames per second.
-- It moves in every open Kitty, also in one opened later or started separately. A Kitty that was started before the first `cimate init` has to be restarted.
-- When the last Kitty is closed the process ends. The video starts again from the beginning when Kitty is opened, see [the background process](kitty.md#the-background-process).
+- It moves in every open window of the terminals that are set up, also in one opened later. A Kitty that was started before the first `cimate init` has to be restarted.
+- When the last window is closed the process ends. The video starts again from the beginning when [Kitty](kitty.md#the-background-process) is opened. After opening only [Ghostty](ghostty.md#differences-from-kitty), run `cimate off` and `cimate on` to start it.
 - It is replaced when `cimate convert` is given another file.
 - If it stops on its own, the reason is in `~/.local/share/cimate/player.log`.
 
