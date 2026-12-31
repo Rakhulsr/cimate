@@ -13,9 +13,9 @@ pub struct Sandbox {
 
 impl Sandbox {
     pub fn new() -> Self {
-        Self {
-            directory: tempfile::tempdir().unwrap(),
-        }
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir(directory.path().join("run")).unwrap();
+        Self { directory }
     }
 
     pub fn with_kitten(exit_code: u8) -> Self {
@@ -53,7 +53,11 @@ impl Sandbox {
             .env_remove("KITTY_CONFIG_DIRECTORY")
             .env_remove("KITTY_LISTEN_ON")
             .env_remove("KITTY_WINDOW_ID")
+            .env_remove("TERM_PROGRAM")
+            .env_remove("GHOSTTY_RESOURCES_DIR")
+            .env("TERM", "xterm")
             .env("TMPDIR", self.directory.path())
+            .env("XDG_RUNTIME_DIR", self.path("run"))
             .env("PATH", self.directory.path())
             .env("KITTEN_LOG", self.path("kitten.log"))
     }

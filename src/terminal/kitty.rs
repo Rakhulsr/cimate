@@ -4,8 +4,7 @@ mod socket;
 use std::{
     env,
     ffi::OsStr,
-    fs,
-    io::{self, ErrorKind},
+    fs, io,
     os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
@@ -16,7 +15,7 @@ use image::DynamicImage;
 use crate::{
     Error, Result,
     config::base_directory,
-    file,
+    terminal::{Terminal, add_line, write_if_changed},
     wallpaper::{self, Encoding},
 };
 use kitties::Kitties;
@@ -32,22 +31,23 @@ pub fn config_directory() -> Result<PathBuf> {
     }
 }
 
+pub fn is_set_up() -> Result<bool> {
+    Ok(config_directory()?.join(OWN_FILE).exists())
+}
+
 pub fn init(directory: &Path, wallpaper: &Path, program: &Path) -> Result<()> {
     fs::create_dir_all(directory).map_err(|source| Error::access(directory, source))?;
 
-    // Kitty reloads when its settings change, so the program they name has to be ready first.
     let resume = directory.join(RESUME);
     write_if_changed(&resume, &resume_script(program))?;
     make_executable(&resume).map_err(|source| Error::access(&resume, source))?;
     write_if_changed(&directory.join(OWN_FILE), settings(wallpaper).as_bytes())?;
-    include_own_file(directory)
-}
-
-fn write_if_changed(path: &Path, content: &[u8]) -> Result<()> {
-    if fs::read(path).ok().as_deref() == Some(content) {
-        return Ok(());
-    }
-    file::write(path, content).map_err(|source| Error::access(path, source))
+    add_line(
+        &directory.join("kitty.conf"),
+        &format!("include {OWN_FILE}"),
+        |line| line.split_whitespace().eq(["include", OWN_FILE]),
+    )
+    .map(drop)
 }
 
 fn make_executable(path: &Path) -> io::Result<()> {
@@ -82,13 +82,10 @@ pub fn restore_background(image: &Path) -> Result<Option<PathBuf>> {
     Ok(kitties.address())
 }
 
-pub fn clear_background() -> Result<()> {
-    // Kitty does not redraw a window when its image is removed, only when it gets another one.
+pub fn clear_background() -> Result<usize> {
     let nothing = wallpaper::encode(&DynamicImage::new_rgba8(1, 1), Encoding::Small)?;
     let mut kitties = Kitties::all()?;
     if !kitties.is_empty() {
-        // The last frame of a player that was just ended can still be on its way to Kitty. The answer
-        // to the first image gives it time to arrive, the second replaces it.
         for _ in 0..2 {
             kitties
                 .show_and_keep(&nothing)
@@ -105,11 +102,13 @@ pub fn clear_background() -> Result<()> {
             return Err(Error::WallpaperKept);
         }
     }
-    Ok(())
+    Ok(kitties.refusals())
 }
 
-fn is_inside_kitty_without_socket() -> bool {
-    env::var_os("KITTY_WINDOW_ID").is_some() && Kitties::own_address().is_err()
+pub fn is_inside_kitty_without_socket() -> bool {
+    env::var_os("KITTY_WINDOW_ID").is_some()
+        && !matches!(Terminal::current(), Ok(Some(Terminal::Ghostty)))
+        && Kitties::own_address().is_err()
 }
 
 pub fn set_background(image: &Path) -> Result<()> {
@@ -138,36 +137,10 @@ fn tell_kitten(image: &OsStr) -> Result<bool> {
     Ok(status.success())
 }
 
-fn include_own_file(directory: &Path) -> Result<()> {
-    let main = directory.join("kitty.conf");
-    let existing = match fs::read(&main) {
-        Ok(content) => Some(content),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(source) => return Err(Error::access(&main, source)),
-    };
-    let mut content = existing.clone().unwrap_or_default();
-    let included = String::from_utf8_lossy(&content)
-        .lines()
-        .any(|line| line.split_whitespace().eq(["include", OWN_FILE]));
-    if included {
-        return Ok(());
-    }
-    if let Some(original) = existing {
-        let backup = directory.join("kitty.conf.cimate-bak");
-        if !backup.exists() {
-            file::write(&backup, original).map_err(|source| Error::access(&backup, source))?;
-        }
-    }
-    if content.last().is_some_and(|&byte| byte != b'\n') {
-        content.push(b'\n');
-    }
-    content.extend_from_slice(format!("include {OWN_FILE}\n").as_bytes());
-    file::write(&main, content).map_err(|source| Error::access(&main, source))
-}
-
 fn settings(wallpaper: &Path) -> String {
     format!(
         "# Written by `cimate init`; running it again rewrites this file.\n\
+         # The settings of the wallpaper are in config.toml of cimate, not here.\n\
          \n\
          # Programs inside Kitty may change the background image, and nothing else.\n\
          allow_remote_control password\n\
@@ -196,7 +169,6 @@ fn settings(wallpaper: &Path) -> String {
 }
 
 fn resume_script(program: &Path) -> Vec<u8> {
-    // Kitty started from a menu does not know the variables set in the startup file of a shell.
     let command: Vec<Vec<u8>> = BASE_DIRECTORIES
         .iter()
         .filter_map(|name| {

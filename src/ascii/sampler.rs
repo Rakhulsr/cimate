@@ -7,8 +7,6 @@ struct Span {
     weights: Vec<f32>,
 }
 
-// `imageops::resize` gives the same result but keeps a float copy of the image, one row per output
-// row, which takes as much memory as a large photo itself.
 pub fn resize<I>(image: &I, width: u32, height: u32) -> RgbImage
 where
     I: GenericImageView<Pixel = Rgba<u8>>,
@@ -64,7 +62,6 @@ fn add(sum: &mut [f32; 3], color: [f32; 3], weight: f32) {
     }
 }
 
-// Resampling before this would bleed the hidden color of transparent pixels into neighbors.
 fn over_black(Rgba([red, green, blue, alpha]): Rgba<u8>) -> [u8; 3] {
     [red, green, blue].map(|channel| (u16::from(channel) * u16::from(alpha) / 255) as u8)
 }

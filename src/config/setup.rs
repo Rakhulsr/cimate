@@ -6,9 +6,10 @@ use std::{
 use toml_edit::DocumentMut;
 
 use super::{
-    Brightness, Change, Config, FrameRate, Settings, old_settings, open,
+    Brightness, Change, Config, FrameRate, Settings,
+    change::{open, write},
+    migration::old_settings,
     source::{self, Directories, TEMPLATE},
-    write,
 };
 use crate::{Result, theme::builtin::BuiltIn, wallpaper::Size};
 

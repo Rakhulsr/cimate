@@ -1,10 +1,12 @@
 pub mod builtin;
-
-use std::time::Duration;
+mod color;
+mod number;
 
 use serde::Deserialize;
 
-use crate::{ascii::Rgb, config::Brightness};
+use crate::config::Brightness;
+pub use color::{Background, Contrast, Tint};
+pub use number::{DarkCutoff, Padding, PixelSize, Spacing, Speed};
 
 #[derive(Clone, Debug, Default, Deserialize, Hash, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -104,240 +106,6 @@ impl TryFrom<String> for Characters {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Hash, PartialEq, Eq)]
-#[serde(try_from = "i64")]
-pub struct PixelSize(u32);
-
-impl PixelSize {
-    pub fn get(self) -> u32 {
-        self.0
-    }
-}
-
-impl Default for PixelSize {
-    fn default() -> Self {
-        Self(1)
-    }
-}
-
-impl TryFrom<i64> for PixelSize {
-    type Error = &'static str;
-
-    fn try_from(value: i64) -> Result<Self, Self::Error> {
-        u32::try_from(value)
-            .ok()
-            .filter(|size| *size >= 1)
-            .map(Self)
-            .ok_or("pixel_size is a whole number from 1 to 4294967295")
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Hash, PartialEq, Eq)]
-#[serde(try_from = "i64")]
-pub struct Spacing(u32);
-
-impl Spacing {
-    pub fn get(self) -> u32 {
-        self.0
-    }
-}
-
-impl TryFrom<i64> for Spacing {
-    type Error = &'static str;
-
-    fn try_from(value: i64) -> Result<Self, Self::Error> {
-        u32::try_from(value)
-            .map(Self)
-            .map_err(|_| "spacing is a whole number from 0 to 4294967295")
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Hash, PartialEq, Eq)]
-#[serde(try_from = "i64")]
-pub struct Padding(u32);
-
-impl Padding {
-    pub fn get(self) -> u32 {
-        self.0
-    }
-}
-
-impl TryFrom<i64> for Padding {
-    type Error = &'static str;
-
-    fn try_from(value: i64) -> Result<Self, Self::Error> {
-        u32::try_from(value)
-            .map(Self)
-            .map_err(|_| "padding is a whole number from 0 to 4294967295")
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Hash, PartialEq, Eq)]
-#[serde(try_from = "i64")]
-pub struct DarkCutoff(u8);
-
-impl DarkCutoff {
-    pub fn share(self) -> f32 {
-        f32::from(self.0) / 100.0
-    }
-}
-
-impl TryFrom<i64> for DarkCutoff {
-    type Error = &'static str;
-
-    fn try_from(value: i64) -> Result<Self, Self::Error> {
-        u8::try_from(value)
-            .ok()
-            .filter(|percent| *percent <= 100)
-            .map(Self)
-            .ok_or("dark_cutoff is a whole number from 0 to 100")
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Hash, PartialEq, Eq)]
-#[serde(try_from = "String")]
-pub struct Tint(Rgb);
-
-impl Tint {
-    pub fn color(self) -> Rgb {
-        self.0
-    }
-}
-
-impl Default for Tint {
-    fn default() -> Self {
-        Self([255; 3])
-    }
-}
-
-impl TryFrom<String> for Tint {
-    type Error = &'static str;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        parse_color(&text)
-            .map(Self)
-            .ok_or("tint is a color like \"#33FF99\"")
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Hash, PartialEq, Eq)]
-#[serde(try_from = "String")]
-pub enum Background {
-    Terminal,
-    Solid(Rgb),
-}
-
-impl Default for Background {
-    fn default() -> Self {
-        Self::Solid([0; 3])
-    }
-}
-
-impl TryFrom<String> for Background {
-    type Error = &'static str;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        if text == "terminal" {
-            return Ok(Self::Terminal);
-        }
-        parse_color(&text)
-            .map(Self::Solid)
-            .ok_or("background is \"terminal\" or a color like \"#101020\"")
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Hash, PartialEq, Eq)]
-#[serde(try_from = "f64")]
-pub struct Contrast {
-    bits: u64,
-}
-
-impl Contrast {
-    pub fn apply(self, color: Rgb) -> Rgb {
-        if self == Self::default() {
-            return color;
-        }
-        let factor = f64::from_bits(self.bits);
-        color.map(|channel| {
-            let value = (f64::from(channel) / 255.0 - 0.5) * factor + 0.5;
-            (value.clamp(0.0, 1.0) * 255.0).round() as u8
-        })
-    }
-}
-
-impl Default for Contrast {
-    fn default() -> Self {
-        Self {
-            bits: 1.0_f64.to_bits(),
-        }
-    }
-}
-
-impl TryFrom<f64> for Contrast {
-    type Error = &'static str;
-
-    fn try_from(value: f64) -> Result<Self, Self::Error> {
-        if value.is_finite() && value > 0.0 {
-            Ok(Self {
-                bits: value.to_bits(),
-            })
-        } else {
-            Err("contrast is a number above 0.0")
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Hash, PartialEq, Eq)]
-#[serde(try_from = "f64")]
-pub struct Speed {
-    bits: u64,
-}
-
-impl Speed {
-    pub fn factor(self) -> f64 {
-        f64::from_bits(self.bits)
-    }
-
-    pub fn shorten(self, delay: Duration) -> Duration {
-        if self == Self::default() {
-            delay
-        } else {
-            delay.div_f64(self.factor())
-        }
-    }
-}
-
-impl Default for Speed {
-    fn default() -> Self {
-        Self {
-            bits: 1.0_f64.to_bits(),
-        }
-    }
-}
-
-impl TryFrom<f64> for Speed {
-    type Error = &'static str;
-
-    fn try_from(value: f64) -> Result<Self, Self::Error> {
-        if (0.1..=10.0).contains(&value) {
-            Ok(Self {
-                bits: value.to_bits(),
-            })
-        } else {
-            Err("speed is a number from 0.1 to 10.0")
-        }
-    }
-}
-
-fn parse_color(text: &str) -> Option<Rgb> {
-    let digits = text.strip_prefix('#')?;
-    if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
-        return None;
-    }
-    let [_, red, green, blue] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
-    Some([red, green, blue])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,7 +144,7 @@ mod tests {
         assert_eq!(theme.color.background, Background::Terminal);
         assert_eq!(theme.color.brightness.unwrap().percent(), 60);
         assert_eq!(theme.color.contrast, Contrast::try_from(2.0).unwrap());
-        assert_eq!(theme.color.dark_cutoff, DarkCutoff(7));
+        assert_eq!(theme.color.dark_cutoff, DarkCutoff::try_from(7).unwrap());
         assert_eq!(theme.layout.fit, Fit::Contain);
         assert_eq!(theme.layout.padding.get(), 5);
         assert_eq!(theme.animation.speed.factor(), 0.5);
@@ -428,25 +196,5 @@ mod tests {
             assert!(message.contains(field), "{text}: {message}");
             assert!(message.contains(hint), "{text}: {message}");
         }
-    }
-
-    #[test]
-    fn contrast_moves_colors_away_from_the_middle() {
-        let color = [0, 100, 200];
-        assert_eq!(Contrast::default().apply(color), color);
-        let strong = Contrast::try_from(2.0).unwrap().apply(color);
-        assert!(strong[1] < 100 && strong[2] > 200);
-        let weak = Contrast::try_from(0.5).unwrap().apply(color);
-        assert!(weak[0] > 0 && weak[2] < 200);
-        let extreme = Contrast::try_from(f64::MAX).unwrap().apply(color);
-        assert_eq!(extreme, [0, 0, 255]);
-    }
-
-    #[test]
-    fn speed_shortens_delays() {
-        let delay = Duration::from_millis(100);
-        assert_eq!(Speed::default().shorten(delay), delay);
-        let double = Speed::try_from(2.0).unwrap();
-        assert_eq!(double.shorten(delay), Duration::from_millis(50));
     }
 }

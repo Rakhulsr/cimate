@@ -58,8 +58,6 @@ pub fn open(path: &Path, config: &Config) -> Result<Source> {
     }
 }
 
-// Pixels stay as decoded and are turned while reading: a converted or rotated copy would double the
-// memory a large photo takes.
 #[derive(Debug)]
 pub struct Picture {
     pixels: DynamicImage,
