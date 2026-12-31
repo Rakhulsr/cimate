@@ -11,7 +11,7 @@ use rustix::fs::{FlockOperation, flock};
 use super::{
     files::{STILL, kitty, names, write},
     ghostty::Ghostty,
-    sandbox::Sandbox,
+    sandbox::{Sandbox, program},
     terminal::{CONTROL_C, ENTER, ESCAPE, Terminal},
 };
 
@@ -44,6 +44,8 @@ fn everything_cimate_made_is_gone_and_the_rest_is_as_before() {
     let video = sandbox.path("photos/moving.gif");
     fs::create_dir(video.parent().unwrap()).unwrap();
     fs::copy(ANIMATED, &video).unwrap();
+    let systemctl = "#!/bin/sh\necho \"$*\" >>\"$0.log\"\n";
+    program::install(&sandbox.path("systemctl"), systemctl);
     for terminal in ["kitty", "ghostty"] {
         sandbox.cimate(&["init", terminal]).assert().success();
     }
@@ -64,6 +66,7 @@ fn everything_cimate_made_is_gone_and_the_rest_is_as_before() {
         "config/cimate",
         "data/cimate",
         "removed from your terminals",
+        "systemd/user/cimate.service",
         "to remove the program too",
     ] {
         assert!(output.contains(shown), "{shown} is not in {output}");
@@ -75,7 +78,11 @@ fn everything_cimate_made_is_gone_and_the_rest_is_as_before() {
     assert_eq!(read(ghostty_conf), "font-size = 12\n");
     assert_eq!(names(&kitty(&sandbox, "")), ["kitty.conf"]);
     assert_eq!(names(&sandbox.path("config/ghostty")), ["config"]);
-    assert_eq!(names(&sandbox.path("config")), ["ghostty", "kitty"]);
+    assert_eq!(names(&sandbox.path("config/systemd/user")), [""; 0]);
+    assert!(
+        read(sandbox.path("systemctl.log"))
+            .ends_with("--user disable --now cimate.service\n--user daemon-reload\n")
+    );
     for folder in ["data/cimate", "cache/cimate", "run/cimate"] {
         assert!(!sandbox.path(folder).exists(), "{folder}");
     }

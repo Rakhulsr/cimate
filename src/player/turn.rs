@@ -1,14 +1,16 @@
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, Write},
+    os::fd::OwnedFd,
     path::{Path, PathBuf},
     process, thread,
     time::{Duration, Instant},
 };
 
 use rustix::{
+    event::{PollFd, PollFlags, poll},
     fs::{FlockOperation, flock},
-    io::Errno,
+    io::{Errno, retry_on_intr},
     process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal},
 };
 
@@ -22,6 +24,32 @@ pub fn is_running() -> Result<bool> {
         Err(error) => Err(error),
     };
     is_held.map_err(|source| Error::access(&path, source))
+}
+
+pub struct Running(OwnedFd);
+
+impl Running {
+    pub fn wait_for_end(&self) -> Result<()> {
+        let mut end = [PollFd::new(&self.0, PollFlags::IN)];
+        retry_on_intr(|| poll(&mut end, None))
+            .map(drop)
+            .map_err(|error| Error::Launch(error.into()))
+    }
+}
+
+pub fn running() -> Result<Option<Running>> {
+    if !is_running()? {
+        return Ok(None);
+    }
+    let path = Turn::path()?;
+    let holder = File::open(&path).and_then(|mut lock| read_holder(&mut lock));
+    let holder = holder.map_err(|source| Error::access(&path, source))?;
+    match holder.map(|holder| pidfd_open(holder, PidfdFlags::empty())) {
+        None | Some(Err(Errno::SRCH)) => Ok(None),
+        Some(process) => process
+            .map(|process| Some(Running(process)))
+            .map_err(|error| Error::Launch(error.into())),
+    }
 }
 
 pub(super) struct Turn {

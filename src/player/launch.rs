@@ -4,7 +4,7 @@ use std::{
     fs::{self, File},
     io::Read,
     path::Path,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
 };
 
 use crate::{Error, Result, config::Config, file::digest, wallpaper::data_directory};
@@ -23,7 +23,7 @@ pub fn launch(
     drawn_with: Option<&Config>,
     moves: bool,
     kitty: Option<&Path>,
-) -> Result<()> {
+) -> Result<Child> {
     let address = kitty.map(|kitty| {
         let mut address = OsString::from("unix:");
         address.push(kitty);
@@ -64,5 +64,5 @@ pub fn launch(
             reason: reason.trim().to_owned(),
         });
     }
-    Ok(())
+    Ok(player)
 }

@@ -19,7 +19,7 @@ const STARTING_TIME: Duration = Duration::from_secs(1);
 const STARTING_INTERVAL: Duration = Duration::from_millis(10);
 
 pub struct Ghostty {
-    directory: PathBuf,
+    pub directory: PathBuf,
     handle: OwnedFd,
 }
 

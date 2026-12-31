@@ -12,10 +12,13 @@ With the default settings a character is 4x8 pixels, so a wallpaper of `1920x108
 
 Kitty and Ghostty cannot play a video or notice a change in `config.toml` by themselves. One background process does both, for all windows of both terminals.
 
-- **It starts** with `cimate convert`, with `cimate on`, and when `cimate config` changes a value. Kitty also starts it when it is opened, also after a restart of the computer. Ghostty has no way to do that.
+- **It starts** with `cimate convert`, with `cimate on`, when `cimate config` changes a value, and when Kitty or Ghostty is opened, also after a restart of the computer.
 - **It ends** with `cimate off`, or when the last window of Kitty and Ghostty is closed. A Ghostty that keeps running without a window counts as open.
 - **For a still image** it sleeps between changes of `config.toml` and uses no processor time.
-- **If the image was moved or deleted**, the wallpaper stays as it was. The process tries again when `config.toml` is changed or Kitty is opened again.
+- **After `cimate off`** it is not started again until `cimate on` or `cimate convert`.
+- **If the image was moved or deleted**, the wallpaper stays as it was. The process tries again when `config.toml` is changed or the terminal is opened again.
+
+Kitty starts the process itself, with a line in its config. Ghostty has no such setting, so `cimate init ghostty` installs a small systemd service, `cimate.service`. It starts when you log in and sleeps until Ghostty is opened. It used 2 MB of memory in our tests. Without systemd, run `cimate off` and `cimate on` after you reopen Ghostty.
 
 A Kitty that was started before the first `cimate init` cannot be reached by the process. A still image is then drawn once, and a video is refused.
 

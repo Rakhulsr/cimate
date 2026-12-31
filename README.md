@@ -52,7 +52,7 @@ It asks four questions about the look of the wallpaper. Press enter to accept th
 cimate convert ~/Pictures/wallpaper.jpg
 ```
 
-The picture appears behind the text in every open window, and in the windows you open later. If it does not, see [Troubleshooting](docs/troubleshooting.md).
+The picture appears behind the text in every open window, in the windows you open later, and after a restart of the computer. If it does not, see [Troubleshooting](docs/troubleshooting.md).
 
 A video works the same way:
 

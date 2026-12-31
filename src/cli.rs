@@ -59,6 +59,11 @@ Videos: every format that ffmpeg can decode, ffmpeg has to be installed"
     )]
     Resume,
     #[command(
+        about = "Show the last wallpaper again whenever Ghostty is opened, run by systemd",
+        hide = true
+    )]
+    Wait,
+    #[command(
         about = "Show or change the settings",
         after_help = "Without a command it shows the current settings. The other settings are in config.toml:
 https://github.com/Rakhulsr/cimate/blob/main/docs/config.md",

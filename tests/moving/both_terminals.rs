@@ -14,7 +14,7 @@ use super::{
     settings::DAMAGED,
 };
 
-fn set_up_ghostty(desk: &Desk) -> Ghostty {
+pub fn set_up_ghostty(desk: &Desk) -> Ghostty {
     fs::create_dir_all(desk.path("config/ghostty")).unwrap();
     let output = desk.cimate(&["init", "ghostty"]);
     assert!(output.status.success(), "{output:?}");
@@ -27,7 +27,7 @@ fn ghostty_frame(desk: &Desk) -> Option<Vec<u8>> {
     fs::read(path).ok()
 }
 
-fn next_ghostty_frames(desk: &Desk, count: usize) -> Vec<Vec<u8>> {
+pub fn next_ghostty_frames(desk: &Desk, count: usize) -> Vec<Vec<u8>> {
     let mut frames: Vec<Vec<u8>> = Vec::new();
     let start = Instant::now();
     while frames.len() < count {

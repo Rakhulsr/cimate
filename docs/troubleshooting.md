@@ -32,8 +32,10 @@ Look for the message or the problem you see. If the background process has stopp
 
 ## A video stands still
 
-- **After you reopened Ghostty:** run `cimate off` and `cimate on`. Ghostty cannot start the video by itself.
-- **After you reopened Kitty or restarted the computer:** run `cimate init kitty`, close every Kitty window and open it again. This is needed once after version 0.2.1 or older.
+Run `cimate off` and `cimate on` to start it now. If it stands still again the next time you open the terminal:
+
+- **In Ghostty:** run `cimate init ghostty` once. It installs a service that needs systemd and says so if there is none. `systemctl --user status cimate` shows whether the service is running.
+- **In Kitty:** run `cimate init kitty`, close every Kitty window and open it again. This is needed once after version 0.2.1 or older.
 
 ## A video is slow or uses much processor time
 

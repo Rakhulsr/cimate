@@ -37,6 +37,12 @@ fn run(command: Command) -> anyhow::Result<()> {
                 installed.settings.display(),
                 installed.terminal.display()
             )?;
+            if !installed.resumes {
+                writeln!(
+                    io::stdout(),
+                    "\nWithout systemd a video stands still after you reopen Ghostty. Run `cimate off` and `cimate on` to start it."
+                )?;
+            }
         }
         Command::Convert { image_path } => commands::convert(&image_path)?,
         Command::On => commands::on()?,
@@ -50,6 +56,7 @@ fn run(command: Command) -> anyhow::Result<()> {
             }
         }
         Command::Uninstall => uninstall()?,
+        Command::Wait => commands::wait()?,
         Command::Resume => commands::resume()?,
         Command::Config { setting: None } => {
             let config = commands::settings()?;

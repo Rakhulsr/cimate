@@ -56,6 +56,7 @@ pub fn traces() -> Result<Vec<Trace>> {
 
 pub fn uninstall() -> Result<bool> {
     let _turn = wait_for_other_commands()?;
+    ghostty::service::remove()?;
     player::stop()?;
     let ghostty = ghostty::clear();
     let kitty = kitty::clear_background();

@@ -1,7 +1,10 @@
 pub mod motion;
+pub mod openings;
 mod process;
+pub mod service;
 
 use std::{
+    collections::HashSet,
     env,
     fmt::Write,
     fs,
@@ -20,6 +23,7 @@ use crate::{
 };
 
 const MAIN_FILES: [&str; 2] = ["config.ghostty", "config"];
+const OWN_FILE: &str = "ghostty.conf";
 const PICTURE: &str = "ghostty-";
 
 pub fn config_directory() -> Result<PathBuf> {
@@ -59,6 +63,7 @@ pub fn traces() -> Result<Vec<Trace>> {
         let file = directory.join(name);
         traces.extend(traces_of_line(&file, |line| includes(line, &own))?);
     }
+    traces.extend(service::traces()?);
     Ok(traces)
 }
 
@@ -102,8 +107,13 @@ pub fn running() -> Result<Option<OwnedFd>> {
     process::first(&config_directory()?).map_err(Error::Ghostty)
 }
 
+pub fn processes() -> Result<HashSet<PathBuf>> {
+    let open = process::all(&config_directory()?).map_err(Error::Ghostty)?;
+    Ok(open.into_iter().map(|ghostty| ghostty.directory).collect())
+}
+
 fn own_file() -> Result<PathBuf> {
-    Ok(data_directory()?.join("ghostty.conf"))
+    Ok(data_directory()?.join(OWN_FILE))
 }
 
 fn main_file(directory: &Path) -> PathBuf {

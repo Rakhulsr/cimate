@@ -14,7 +14,7 @@ use image::DynamicImage;
 
 use crate::{
     Error, Result,
-    config::base_directory,
+    config::{BASE_DIRECTORIES, base_directory},
     terminal::{Terminal, add_line, traces_of_line, write_if_changed},
     trace::Trace,
     wallpaper::{self, Encoding},
@@ -24,7 +24,6 @@ use kitties::Kitties;
 const MAIN_FILE: &str = "kitty.conf";
 const OWN_FILE: &str = "cimate.conf";
 const RESUME: &str = "cimate.sh";
-const BASE_DIRECTORIES: [&str; 3] = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"];
 
 pub fn config_directory() -> Result<PathBuf> {
     match env::var_os("KITTY_CONFIG_DIRECTORY") {

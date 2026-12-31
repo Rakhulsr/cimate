@@ -22,7 +22,7 @@ cimate convert video.mp4
 
 Every format that `ffmpeg` can decode works. Animated GIF and WebP files do not need `ffmpeg`. The command returns at once and the video plays in every open window, without sound.
 
-After you reopen Kitty the video plays again by itself. Ghostty cannot start it: after you reopen only Ghostty, run `cimate off` and `cimate on`.
+The video plays again when you reopen the terminal, also after a restart of the computer, until you run `cimate off`.
 
 If a video uses too much processor time, show fewer frames per second:
 
@@ -78,7 +78,7 @@ cimate off
 cimate on
 ```
 
-The [release notes](https://github.com/Rakhulsr/cimate/releases) say when a version needs more than that. After version 0.2.1 or older, also run `cimate init kitty` once, close every Kitty window and open it again.
+If you use Ghostty, also run `cimate init ghostty` once after version 0.2.2 or older. The [release notes](https://github.com/Rakhulsr/cimate/releases) say when a version needs more than that. After version 0.2.1 or older, also run `cimate init kitty` once, close every Kitty window and open it again.
 
 ## Remove cimate
 
@@ -88,7 +88,7 @@ The [release notes](https://github.com/Rakhulsr/cimate/releases) say when a vers
 cimate uninstall
 ```
 
-It lists what it is going to remove and asks first. Then it turns the wallpaper off, takes its lines out of the configs of Kitty, Ghostty and your shell, and deletes its settings and stored frames. Files of your own in its folders stay.
+It lists what it is going to remove and asks first. Then it turns the wallpaper off, takes its lines out of the configs of Kitty, Ghostty and your shell, removes its [systemd service](how-it-works.md#the-background-process), and deletes its settings and stored frames. Files of your own in its folders stay.
 
 **2. Remove the program**, depending on how you installed it:
 

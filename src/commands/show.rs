@@ -57,7 +57,7 @@ pub(super) fn present(drawn: &Drawn, image_path: &Path) -> Result<()> {
     if drawn.moves {
         is_shown?;
         let kitty = Kitties::own_address()?;
-        return player::launch(image_path, Some(&drawn.config), true, Some(&kitty));
+        return player::launch(image_path, Some(&drawn.config), true, Some(&kitty)).map(drop);
     }
     let _ = kitty::share_background(&drawn.wallpaper);
     if Kitties::can_reach_own()
@@ -85,5 +85,9 @@ fn present_everywhere(drawn: &Drawn, image_path: &Path) -> Result<()> {
         drawn.moves,
         kitty.as_deref(),
     );
-    if drawn.moves { launched } else { Ok(()) }
+    if drawn.moves {
+        launched.map(drop)
+    } else {
+        Ok(())
+    }
 }
